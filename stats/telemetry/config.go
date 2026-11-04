@@ -35,10 +35,12 @@ type Config struct {
 	// Env identifies the deployment this process belongs to (label "env"),
 	// e.g. "staging" or "production". Empty omits the label entirely, so a
 	// service that has not been told its environment pushes exactly what it
-	// pushed before. The value should match the AIOZ_ENV the host agent uses
-	// on the same machine, so app series and node_exporter series for one
-	// deployment can be selected together.
-	Env string `help:"env label attached to every pushed series" default:""`
+	// pushed before. DEPLOY_ENV, when set, wins over it (see deployenv), and
+	// the deploy sets it to the same value as the host agent's AIOZ_ENV, so
+	// app series and node_exporter series for one deployment select
+	// together. Anything other than blank, staging or production fails
+	// NewClient.
+	Env string `help:"env label attached to every pushed series: staging or production; DEPLOY_ENV, when set, wins" default:""`
 
 	// Interval is how often the registry is walked and pushed.
 	Interval time.Duration `help:"how often to push metrics to the remote_write receiver" default:"15s"`

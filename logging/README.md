@@ -61,6 +61,8 @@ path), `data-stream`, `bearer-token` / `api-key` / `username` + `password`,
 `env` is stamped as `service.environment` and must be `staging`, `production`
 or blank (no field): staging and production of one service share a data
 stream, and this is the only field that tells their records apart.
+`DEPLOY_ENV`, when set, wins over `env` (see [`deployenv`](../deployenv/README.md)), so the deploy labels every service on a host with one value.
+It takes the same values, and anything else fails `Validate` and `New`.
 
 **Sampling** (`log.sampling.*`): `enabled`, `tick` (the window), `initial`
 (records that always pass per window), `thereafter` (after the burst, every

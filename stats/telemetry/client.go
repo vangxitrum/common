@@ -19,6 +19,7 @@ import (
 	"github.com/zeebo/errs/v2"
 
 	"gitlab.internal/tuan.quang.tran/aioz-common/cycle"
+	"gitlab.internal/tuan.quang.tran/aioz-common/deployenv"
 	"gitlab.internal/tuan.quang.tran/aioz-common/httpclient"
 	"gitlab.internal/tuan.quang.tran/aioz-common/stats/monitor"
 )
@@ -112,6 +113,14 @@ func NewClient(log *slog.Logger, cfg Config, registry *monkit.Registry, opts ...
 	if log == nil {
 		return nil, Error.Errorf("logger is required")
 	}
+
+	// DEPLOY_ENV, when set, is the env label; blank leaves metrics.env. One
+	// variable labels logs and metrics alike, so the two cannot disagree.
+	env, err := deployenv.Resolve("metrics.env", cfg.Env)
+	if err != nil {
+		return nil, Error.Wrap(err)
+	}
+	cfg.Env = env
 
 	monitor.Register(registry)
 

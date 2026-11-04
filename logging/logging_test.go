@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"gitlab.internal/tuan.quang.tran/aioz-common/deployenv"
 	"gitlab.internal/tuan.quang.tran/aioz-common/logger"
 	"gitlab.internal/tuan.quang.tran/aioz-common/logging"
 )
@@ -305,11 +306,11 @@ func TestValidateAcceptsTheKnownElasticsearchEnvs(t *testing.T) {
 	}
 }
 
-// TestNewStampsTheEnvOnShippedDocuments drives the whole path a service uses:
-// the config section, logging.New, a log call, and the bulk request a real
-// Elasticsearch would receive.
-func TestNewStampsTheEnvOnShippedDocuments(t *testing.T) {
-	t.Parallel()
+// shipOne drives the whole path a service uses: the config section,
+// logging.New, a log call, and the bulk request a real Elasticsearch would
+// receive. It returns the one document that request carried.
+func shipOne(t *testing.T, cfg logging.Config) map[string]any {
+	t.Helper()
 
 	docs := make(chan map[string]any, 4)
 	es := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -328,17 +329,13 @@ func TestNewStampsTheEnvOnShippedDocuments(t *testing.T) {
 	}))
 	t.Cleanup(es.Close)
 
-	cfg := defaults()
-	cfg.Elasticsearch = logging.ElasticsearchConfig{
-		Enabled:       true,
-		URL:           es.URL,
-		DataStream:    "logs-aioz-test",
-		BatchSize:     1,
-		FlushInterval: time.Hour,
-		Timeout:       5 * time.Second,
-		Service:       "svc",
-		Env:           "production",
-	}
+	cfg.Elasticsearch.Enabled = true
+	cfg.Elasticsearch.URL = es.URL
+	cfg.Elasticsearch.DataStream = "logs-aioz-test"
+	cfg.Elasticsearch.BatchSize = 1
+	cfg.Elasticsearch.FlushInterval = time.Hour
+	cfg.Elasticsearch.Timeout = 5 * time.Second
+	cfg.Elasticsearch.Service = "svc"
 	require.NoError(t, cfg.Validate())
 
 	handler, _, err := logging.New(cfg, logging.WithOutput(io.Discard))
@@ -348,10 +345,72 @@ func TestNewStampsTheEnvOnShippedDocuments(t *testing.T) {
 
 	select {
 	case doc := <-docs:
-		service := doc["service"].(map[string]any)
-		require.Equal(t, "production", service["environment"])
-		require.Equal(t, "svc", service["name"])
+		return doc
 	case <-time.After(5 * time.Second):
 		t.Fatal("no document reached Elasticsearch")
+		return nil
 	}
+}
+
+func serviceField(t *testing.T, doc map[string]any, name string) any {
+	t.Helper()
+	service, ok := doc["service"].(map[string]any)
+	require.True(t, ok, "document has no service object: %v", doc)
+	return service[name]
+}
+
+func TestNewStampsTheEnvOnShippedDocuments(t *testing.T) {
+	t.Setenv(deployenv.Variable, "")
+
+	cfg := defaults()
+	cfg.Elasticsearch.Env = "production"
+	doc := shipOne(t, cfg)
+
+	require.Equal(t, "production", serviceField(t, doc, "environment"))
+	require.Equal(t, "svc", serviceField(t, doc, "name"))
+}
+
+// The deploy owns the label: DEPLOY_ENV wins over the file, so every service
+// on a host ships under the one value the deploy set.
+func TestNewDeployEnvWinsOverTheFile(t *testing.T) {
+	t.Setenv(deployenv.Variable, "staging")
+
+	cfg := defaults()
+	cfg.Elasticsearch.Env = "production"
+	doc := shipOne(t, cfg)
+
+	require.Equal(t, "staging", serviceField(t, doc, "environment"))
+}
+
+// A service whose file never set env still gets the label from the deploy.
+func TestNewDeployEnvLabelsABlankFile(t *testing.T) {
+	t.Setenv(deployenv.Variable, "production")
+
+	doc := shipOne(t, defaults())
+
+	require.Equal(t, "production", serviceField(t, doc, "environment"))
+}
+
+// The host agent's AIOZ_ENV is not the deployment label.
+func TestNewIgnoresAIOZEnv(t *testing.T) {
+	t.Setenv(deployenv.Variable, "")
+	t.Setenv("AIOZ_ENV", "production")
+
+	doc := shipOne(t, defaults())
+
+	require.Nil(t, serviceField(t, doc, "environment"))
+}
+
+func TestValidateRejectsAnUnknownDeployEnv(t *testing.T) {
+	t.Setenv(deployenv.Variable, "prod")
+
+	cfg := defaults()
+	cfg.Elasticsearch.Enabled = true
+	cfg.Elasticsearch.URL = "https://es.example"
+	cfg.Elasticsearch.Env = "production"
+
+	require.ErrorContains(t, cfg.Validate(), deployenv.Variable)
+
+	_, _, err := logging.New(cfg, logging.WithOutput(io.Discard))
+	require.ErrorContains(t, err, deployenv.Variable)
 }
