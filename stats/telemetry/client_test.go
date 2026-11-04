@@ -14,6 +14,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spacemonkeygo/monkit/v3"
 	"github.com/stretchr/testify/require"
+	"gitlab.internal/tuan.quang.tran/aioz-common/deployenv"
 	"gitlab.internal/tuan.quang.tran/aioz-common/httpclient"
 )
 
@@ -91,7 +92,7 @@ func testConfig(url string) Config {
 	return Config{
 		URL:           url,
 		App:           "testapp",
-		Env:           "testenv",
+		Env:           "staging",
 		Instance:      "testinstance",
 		Role:          "testrole",
 		Interval:      time.Hour,
@@ -116,7 +117,7 @@ func TestClient_PushesMonkitSeries(t *testing.T) {
 	require.True(t, ok, "widgets counter should have been pushed")
 	require.Equal(t, float64(3), got.Samples[0].Value)
 	require.Equal(t, "testapp", labelValue(got, "app"))
-	require.Equal(t, "testenv", labelValue(got, "env"))
+	require.Equal(t, "staging", labelValue(got, "env"))
 	require.Equal(t, "testinstance", labelValue(got, "instance"))
 	require.Equal(t, "testrole", labelValue(got, "role"))
 	require.NotZero(t, got.Samples[0].Timestamp)
@@ -346,7 +347,7 @@ func TestClient_GathererSeries(t *testing.T) {
 	require.Equal(t, float64(7), got.Samples[0].Value)
 	require.Equal(t, "GET", labelValue(got, "method"))
 	require.Equal(t, "testapp", labelValue(got, "app"), "push labels apply to gathered metrics too")
-	require.Equal(t, "testenv", labelValue(got, "env"), "push labels apply to gathered metrics too")
+	require.Equal(t, "staging", labelValue(got, "env"), "push labels apply to gathered metrics too")
 
 	sum, ok := find(recv.series(), "http_request_duration_seconds_sum", "")
 	require.True(t, ok)
@@ -417,4 +418,80 @@ func TestFormatFloat(t *testing.T) {
 	require.Equal(t, "0.1", formatFloat(0.1))
 	require.Equal(t, "1", formatFloat(1))
 	require.Equal(t, "0.5", formatFloat(0.5))
+}
+
+// pushedEnv pushes one series through a client built from cfg and returns the
+// env label the receiver saw on it, blank when it carried none.
+func pushedEnv(t *testing.T, cfg Config) string {
+	t.Helper()
+
+	recv := newCapture(t)
+	cfg.URL = recv.URL
+
+	registry := monkit.NewRegistry()
+	registry.ScopeNamed("s").Counter("c").Inc(1)
+
+	client, err := NewClient(testLogger(), cfg, registry)
+	require.NoError(t, err)
+	require.NoError(t, client.report(context.Background()))
+
+	got, ok := find(recv.series(), "c", "value")
+	require.True(t, ok, "counter should have been pushed")
+	return labelValue(got, "env")
+}
+
+// The deploy owns the label: DEPLOY_ENV wins over metrics.env, so app series
+// carry the value the deploy set for the whole host.
+func TestClient_DeployEnvWinsOverTheFile(t *testing.T) {
+	t.Setenv(deployenv.Variable, "production")
+
+	cfg := testConfig("")
+	cfg.Env = "staging"
+
+	require.Equal(t, "production", pushedEnv(t, cfg))
+}
+
+func TestClient_DeployEnvLabelsABlankFile(t *testing.T) {
+	t.Setenv(deployenv.Variable, "staging")
+
+	cfg := testConfig("")
+	cfg.Env = ""
+
+	require.Equal(t, "staging", pushedEnv(t, cfg))
+}
+
+func TestClient_BlankDeployEnvKeepsTheFile(t *testing.T) {
+	t.Setenv(deployenv.Variable, "")
+
+	require.Equal(t, "staging", pushedEnv(t, testConfig("")))
+}
+
+// The host agent's AIOZ_ENV labels the agent's own series, not the app's.
+func TestClient_IgnoresAIOZEnv(t *testing.T) {
+	t.Setenv(deployenv.Variable, "")
+	t.Setenv("AIOZ_ENV", "production")
+
+	cfg := testConfig("")
+	cfg.Env = ""
+
+	require.Empty(t, pushedEnv(t, cfg))
+}
+
+// Dashboards select env by exact match, so a near miss fails construction
+// rather than pushing series nothing selects.
+func TestNewClient_RejectsAnUnknownEnv(t *testing.T) {
+	t.Run("DEPLOY_ENV", func(t *testing.T) {
+		t.Setenv(deployenv.Variable, "prod")
+
+		_, err := NewClient(testLogger(), testConfig("http://127.0.0.1:1"), monkit.NewRegistry())
+		require.ErrorContains(t, err, deployenv.Variable)
+	})
+	t.Run("metrics.env", func(t *testing.T) {
+		t.Setenv(deployenv.Variable, "")
+
+		cfg := testConfig("http://127.0.0.1:1")
+		cfg.Env = "prod"
+		_, err := NewClient(testLogger(), cfg, monkit.NewRegistry())
+		require.ErrorContains(t, err, "metrics.env")
+	})
 }

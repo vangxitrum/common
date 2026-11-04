@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"gitlab.internal/tuan.quang.tran/aioz-common/deployenv"
 	logger "gitlab.internal/tuan.quang.tran/aioz-common/logger"
 )
 
@@ -73,7 +74,7 @@ type ElasticsearchConfig struct {
 	IndexFields   []string      `help:"attributes to index for search; every other attribute still ships, under log.extra, unmapped; blank indexes service and role" default:""`
 	Service       string        `help:"service.name on every document; blank uses the hostname" default:""`
 	Role          string        `help:"service.role on every document: what this process does, such as api or worker" default:""`
-	Env           string        `help:"service.environment on every document: staging or production; blank writes no field" default:""`
+	Env           string        `help:"service.environment on every document: staging or production; blank writes no field; DEPLOY_ENV, when set, wins" default:""`
 }
 
 // SamplingConfig configures per-level count sampling.
@@ -102,19 +103,14 @@ var formats = map[string]logger.Format{
 	"json": logger.FormatJSON,
 }
 
-// environments are the accepted values of log.elasticsearch.env. Blank is
-// accepted too and writes no field, which is what a service that has not set
-// it yet has always done.
-var environments = map[string]struct{}{
-	"":           {},
-	"staging":    {},
-	"production": {},
+// Environments returns the values log.elasticsearch.env accepts besides blank.
+// Blank is accepted too and writes no field.
+func Environments() []string {
+	return deployenv.Values()
 }
 
-// Environments returns the values log.elasticsearch.env accepts besides blank.
-func Environments() []string {
-	return []string{"staging", "production"}
-}
+// envSetting is the key log.elasticsearch.env is read from, for errors.
+const envSetting = "log.elasticsearch.env"
 
 // Levels returns the level names to suggest, in increasing severity. The
 // aliases ParseLevel also accepts are left out: one spelling per level is what
@@ -244,13 +240,12 @@ func (c Config) Validate() error {
 		if strings.HasSuffix(strings.TrimSuffix(c.Elasticsearch.URL, "/"), "/_bulk") {
 			return Error.Errorf("log.elasticsearch.url is the base URL; the sink appends /_bulk itself")
 		}
-		if _, ok := environments[c.Elasticsearch.Env]; !ok {
-			// Dashboards and saved searches select an environment by exact
-			// match, so "prod" or "tue-staging" would ship records that no
-			// filter can find. The deployment's name belongs in the host or
-			// service, not here.
-			return Error.Errorf("log.elasticsearch.env must be %s, or blank; got %q",
-				strings.Join(Environments(), " or "), c.Elasticsearch.Env)
+		// Dashboards and saved searches select an environment by exact
+		// match, so "prod" or "tue-staging" would ship records that no
+		// filter can find. DEPLOY_ENV, when set, is the value that ships, so
+		// it is checked here too.
+		if _, err := deployenv.Resolve(envSetting, c.Elasticsearch.Env); err != nil {
+			return Error.Wrap(err)
 		}
 	}
 	if c.File.Enabled {
@@ -364,6 +359,12 @@ func New(cfg Config, opts ...Option) (*logger.Handler, *slog.LevelVar, error) {
 	}
 
 	if cfg.Elasticsearch.Enabled {
+		// DEPLOY_ENV, when set, labels the documents; blank leaves the
+		// file's log.elasticsearch.env.
+		env, err := deployenv.Resolve(envSetting, cfg.Elasticsearch.Env)
+		if err != nil {
+			return nil, nil, Error.Wrap(err)
+		}
 		hostname, _ := os.Hostname()
 		esService := cfg.Elasticsearch.Service
 		if esService == "" {
@@ -382,7 +383,7 @@ func New(cfg Config, opts ...Option) (*logger.Handler, *slog.LevelVar, error) {
 			IndexFields:   cfg.Elasticsearch.IndexFields,
 			Service:       esService,
 			Role:          cfg.Elasticsearch.Role,
-			Env:           cfg.Elasticsearch.Env,
+			Env:           env,
 			Host:          hostname,
 		}
 	}
