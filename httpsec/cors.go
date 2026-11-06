@@ -113,28 +113,16 @@ func NewCORS(config CORSConfig) (*CORS, error) {
 				"* among other origins: use * alone or list the origins",
 			)
 		}
-		scheme, host, port, err := splitOrigin(strings.ToLower(origin))
+		scheme, host, port, err := parseOriginPattern(origin)
 		if err != nil {
-			return nil, Error.Errorf("origin %q: %w", origin, err)
+			return nil, err
 		}
 		if suffix, ok := strings.CutPrefix(host, "*"); ok {
-			// The rest must be a domain of at least two labels:
-			// https://*.com would allow every .com site.
-			if !strings.HasPrefix(suffix, ".") || !isHost(suffix[1:]) ||
-				!strings.Contains(suffix[1:], ".") {
-				return nil, Error.Errorf(
-					"origin %q: a wildcard must be the first label of a domain below a TLD",
-					origin,
-				)
-			}
 			c.wildcards = append(
 				c.wildcards,
 				wildcard{scheme: scheme, suffix: suffix, port: port},
 			)
 			continue
-		}
-		if !isHost(host) {
-			return nil, Error.Errorf("origin %q: invalid host", origin)
 		}
 		c.exact[join(scheme, host, port)] = true
 	}
@@ -219,6 +207,33 @@ func (c *CORS) allowed(origin string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// parseOriginPattern lowercases and checks an allowlisted origin: exactly
+// scheme://host[:port], or https://*.example.com where the wildcard is the
+// first label of a domain below a TLD. The host keeps its leading "*" for a
+// wildcard.
+func parseOriginPattern(origin string) (scheme, host, port string, err error) {
+	scheme, host, port, err = splitOrigin(strings.ToLower(origin))
+	if err != nil {
+		return "", "", "", Error.Errorf("origin %q: %w", origin, err)
+	}
+	if suffix, ok := strings.CutPrefix(host, "*"); ok {
+		// The rest must be a domain of at least two labels:
+		// https://*.com would allow every .com site.
+		if !strings.HasPrefix(suffix, ".") || !isHost(suffix[1:]) ||
+			!strings.Contains(suffix[1:], ".") {
+			return "", "", "", Error.Errorf(
+				"origin %q: a wildcard must be the first label of a domain below a TLD",
+				origin,
+			)
+		}
+		return scheme, host, port, nil
+	}
+	if !isHost(host) {
+		return "", "", "", Error.Errorf("origin %q: invalid host", origin)
+	}
+	return scheme, host, port, nil
 }
 
 // splitOrigin splits a lowercase scheme://host[:port], dropping the scheme's

@@ -93,7 +93,10 @@ r.GET("/swagger/*any", ginapi.ContentSecurityPolicy(httpsec.SwaggerUIPolicy), gi
 e.GET("/swagger/*", echoSwagger.WrapHandler, echoapi.ContentSecurityPolicy(httpsec.SwaggerUIPolicy))                    // echo
 ```
 
-Every other route keeps the strict policy. See
+Every other route keeps the strict policy. A docs page whose spec or
+"Try it out" API is on another origin builds its policy with
+`httpsec.SwaggerUIPolicyWithConnectSrc(origins...)` at start-up and passes
+that instead. See
 [`httpsec`](../httpsec/README.md#a-different-policy-for-some-routes).
 
 A route whose responses another site embeds - media a player on a customer's

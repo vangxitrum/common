@@ -135,6 +135,27 @@ Chrome against gin-swagger v1.6.1 and echo-swagger v1.4.1.
 Keep it on the docs route: never give it to a route that renders what a user
 wrote.
 
+`SwaggerUIPolicy` sets `connect-src 'self'`, so the page fetches the spec and
+sends "Try it out" requests to this server only.
+When the spec lives on another host, or "Try it out" calls an API on another
+origin, add those origins with `SwaggerUIPolicyWithConnectSrc`:
+
+```go
+policy, err := httpsec.SwaggerUIPolicyWithConnectSrc(cfg.DocsConnectOrigins...) // e.g. https://api.example.com
+if err != nil {
+	return err // a bad origin fails start-up
+}
+csp, err := httpsec.NewContentSecurityPolicy(policy)
+```
+
+Each origin is checked like `CORSConfig.AllowedOrigins`: `scheme://host[:port]`
+over http or https, or `https://*.example.com` for every subdomain.
+`*`, a bare scheme, a path, a CSP keyword and a wildcard over a whole
+top-level domain are refused, and everything but `connect-src` stays on this
+server.
+`connect-src` only lets the page send the request: the API must also allow
+the docs page's origin in its CORS config for the page to read the answer.
+
 ### Media another site embeds
 
 The default `Cross-Origin-Resource-Policy` is `same-site`, and a browser
