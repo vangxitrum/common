@@ -129,9 +129,12 @@ func TestAnEmptyDirIsAnError(t *testing.T) {
 
 // The lock is held by a real second process, and the kernel releases it when
 // that process is killed: no stale lock, nothing to clean up.
+//
+// Not parallel: between fork and exec the child holds a copy of every open
+// file, and flock belongs to the open file, so a parallel test that closes
+// and re-acquires its lock in that window sees it held (TestCloseReleases
+// failed about once in 200 runs). Sequential tests run before parallel ones.
 func TestAnotherProcessHoldsAndAKillReleases(t *testing.T) {
-	t.Parallel()
-
 	cfg := config(t)
 	holder := exec.Command(
 		os.Args[0],

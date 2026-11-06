@@ -220,6 +220,9 @@ func BodyLimit(limit int64) gin.HandlerFunc {
 //
 //	r.GET("/swagger/*any", ginapi.ContentSecurityPolicy(httpsec.SwaggerUIPolicy), ginSwagger.WrapHandler(swaggerFiles.Handler))
 //
+// A docs page whose spec or "Try it out" API is on another origin passes
+// the policy httpsec.SwaggerUIPolicyWithConnectSrc builds from config.
+//
 // An invalid policy is a programming error found when routes are registered,
 // so it panics.
 func ContentSecurityPolicy(policy string) gin.HandlerFunc {

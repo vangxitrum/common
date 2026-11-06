@@ -229,6 +229,9 @@ func BodyLimit(limit int64) echo.MiddlewareFunc {
 //
 //	e.GET("/swagger/*", echoSwagger.WrapHandler, echoapi.ContentSecurityPolicy(httpsec.SwaggerUIPolicy))
 //
+// A docs page whose spec or "Try it out" API is on another origin passes
+// the policy httpsec.SwaggerUIPolicyWithConnectSrc builds from config.
+//
 // An invalid policy is a programming error found when routes are registered,
 // so it panics, like Cache.
 func ContentSecurityPolicy(policy string) echo.MiddlewareFunc {
