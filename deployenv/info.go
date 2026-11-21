@@ -9,7 +9,7 @@ import (
 const InfoEnvSetting = "debug.info.env"
 
 // Info is what a process is: the one record its logs and its metrics are both
-// labelled from, so a process cannot be one thing in Kibana and another in
+// labeled from, so a process cannot be one thing in Kibana and another in
 // Grafana. It is configured under debug.info (stats/debug.Config embeds it)
 // and handed to logging.New with logging.WithInfo.
 //

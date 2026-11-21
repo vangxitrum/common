@@ -248,9 +248,9 @@ func indexPage(
 		line("<dt>", htmlLink("/mon/"), "</dt>")
 		line("<dd>HTML page listing the available Monkit metrics</dd>")
 		line("<dt>", htmlLink("/metrics"), "</dt>")
-		line("<dd>Cumulative metrics in Prometheus format, labelled with /info: what the monitor scrapes</dd>")
+		line("<dd>Cumulative metrics in Prometheus format, labeled with /info: what the monitor scrapes</dd>")
 		line("<dt>", htmlLink("/info"), "</dt>")
-		line("<dd>JSON of what this process is (service, env, role, instance), as its metrics and logs are labelled</dd>")
+		line("<dd>JSON of what this process is (service, env, role, instance), as its metrics and logs are labeled</dd>")
 		line("<dt>", htmlLink("/health"), "</dt>")
 		line("<dd>debugServer server health check</dd>")
 		if writeLogging {

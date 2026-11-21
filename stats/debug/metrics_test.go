@@ -46,7 +46,8 @@ func parseExposition(t *testing.T, body []byte) map[string]float64 {
 	got := map[string]float64{}
 	for name, mf := range families {
 		for _, m := range mf.GetMetric() {
-			parts := []string{fmt.Sprintf("__name__=%q", name)}
+			parts := make([]string, 0, 1+len(m.GetLabel()))
+			parts = append(parts, fmt.Sprintf("__name__=%q", name))
 			for _, lp := range m.GetLabel() {
 				parts = append(parts, fmt.Sprintf("%s=%q", lp.GetName(), lp.GetValue()))
 			}
@@ -70,7 +71,7 @@ func newTestServer(t *testing.T, registry *monkit.Registry, cfg Config) *Server 
 // info as app/env/instance/role, a tag value is escaped, and a monkit tag
 // named like an info label cannot override it (a duplicate label name would
 // fail the whole scrape).
-func TestMetricsAreLabelledWithTheInfo(t *testing.T) {
+func TestMetricsAreLabeledWithTheInfo(t *testing.T) {
 	registry := monkit.NewRegistry()
 	scope := registry.ScopeNamed("testscope")
 	scope.Counter("widgets", monkit.NewSeriesTag("kind", "say \"hi\"\nback\\slash")).Inc(3)
@@ -151,7 +152,7 @@ func TestMetricsGzip(t *testing.T) {
 		`{__name__="c",app="testapp",env="staging",field="value",instance="testinstance",role="api",scope="s"}`)
 }
 
-// /info shows what the series are labelled with, DEPLOY_ENV applied.
+// /info shows what the series are labeled with, DEPLOY_ENV applied.
 func TestInfoServesTheResolvedRecord(t *testing.T) {
 	t.Setenv(deployenv.Variable, "production")
 	srv := NewServer(testLogger(t), nil, monkit.NewRegistry(), Config{Info: testInfo})

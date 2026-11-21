@@ -84,7 +84,7 @@ type series struct {
 }
 
 // metricsHandler serves GET /metrics: the registry's raw cumulative values,
-// every series labelled with this process's deployenv.Info. It is what the
+// every series labeled with this process's deployenv.Info. It is what the
 // monitor scrapes, through the host's metrics gateway.
 //
 // Unlike PrometheusEndpoint (still behind /mon/), it applies no
@@ -204,7 +204,7 @@ func (h *metricsHandler) collectGatherer() []series {
 		h.log.Warn("metrics gatherer reported an error", slog.Any("error", err))
 	}
 
-	var out []series
+	out := make([]series, 0, len(families))
 	for _, mf := range families {
 		name := sanitize(mf.GetName())
 		if !h.cfg.includeMeasurement(name) {
