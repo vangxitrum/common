@@ -3,6 +3,7 @@ package debug
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,8 @@ import (
 	"net/http/pprof"
 	"strings"
 
+	"gitlab.internal/tuan.quang.tran/aioz-common/deployenv"
+	"gitlab.internal/tuan.quang.tran/aioz-common/stats/monitor"
 	"gitlab.internal/tuan.quang.tran/aioz-common/version"
 
 	"github.com/spacemonkeygo/monkit/v3"
@@ -28,6 +31,12 @@ func init() {
 // Config defines configuration for debug server.
 type Config struct {
 	Addr string `help:"address to listen on for debug endpoints" default:"127.0.0.1:0"`
+
+	// Info is what this process is. GET /metrics labels every series with
+	// it, and logging.WithInfo stamps the same values on every log document.
+	Info deployenv.Info
+	// Metrics selects what GET /metrics serves.
+	Metrics MetricsConfig
 
 	ControlTitle string `hidden:"true"`
 	Control      bool   `hidden:"true" releaseDefault:"false" devDefault:"true"`
@@ -50,6 +59,12 @@ type Server struct {
 
 	PrometheusEndpoint *PrometheusEndpoint
 	requestCounter     *requestCounter
+
+	// info is Config.Info resolved. infoErr is why it could not be: an
+	// invalid env fails Run rather than the constructor, which has no error
+	// return.
+	info    deployenv.Info
+	infoErr error
 }
 
 // Extension is a custom endpoint, added to the debug endpoint.
@@ -129,6 +144,11 @@ func NewServerWithLevelHandler(
 		requestCounter: newRequestCounter(),
 		config:         config,
 	}
+	server.info, server.infoErr = config.Info.Resolve()
+
+	// Process and runtime stats (goroutines, memory, GC, fds) ride along on
+	// /metrics without the caller wiring them up. Idempotent per registry.
+	monitor.Register(registry)
 
 	server.server.Handler = server.requestCounter.middleware(&server.mux)
 
@@ -165,10 +185,11 @@ func NewServerWithLevelHandler(
 				ServeHTTP(w, r)
 		},
 	)))
-	server.mux.HandleFunc(
+	server.mux.Handle(
 		"/metrics",
-		server.PrometheusEndpoint.PrometheusMetrics,
+		newMetricsHandler(log, registry, config.Metrics, server.info),
 	)
+	server.mux.HandleFunc("/info", server.serveInfo)
 
 	server.mux.HandleFunc(
 		"/health",
@@ -227,7 +248,9 @@ func indexPage(
 		line("<dt>", htmlLink("/mon/"), "</dt>")
 		line("<dd>HTML page listing the available Monkit metrics</dd>")
 		line("<dt>", htmlLink("/metrics"), "</dt>")
-		line("<dd>Monkit metrics in Prometheus format</dd>")
+		line("<dd>Cumulative metrics in Prometheus format, labeled with /info: what the monitor scrapes</dd>")
+		line("<dt>", htmlLink("/info"), "</dt>")
+		line("<dd>JSON of what this process is (service, env, role, instance), as its metrics and logs are labeled</dd>")
 		line("<dt>", htmlLink("/health"), "</dt>")
 		line("<dd>debugServer server health check</dd>")
 		if writeLogging {
@@ -244,8 +267,13 @@ func indexPage(
 	}
 }
 
-// Run starts the debug endpoint.
+// Run starts the debug endpoint. It fails at once when Config.Info could not
+// be resolved (an env other than staging, production or blank), so a typo
+// stops startup instead of serving series no dashboard selects.
 func (server *Server) Run(ctx context.Context) error {
+	if server.infoErr != nil {
+		return Error.Wrap(server.infoErr)
+	}
 	if server.listener == nil {
 		return nil
 	}
@@ -277,6 +305,20 @@ func (server *Server) Run(ctx context.Context) error {
 // Close closes server and underlying listener.
 func (server *Server) Close() error {
 	return Error.Wrap(server.server.Close())
+}
+
+// Info returns Config.Info as resolved at construction: DEPLOY_ENV applied,
+// a blank instance filled in. It is the zero Info when Run would fail.
+func (server *Server) Info() deployenv.Info {
+	return server.info
+}
+
+// serveInfo answers GET /info with the resolved Info as JSON.
+func (server *Server) serveInfo(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(server.info); err != nil {
+		server.log.Error("error writing info to client", "err", err)
+	}
 }
 
 // collectTraces collects traces until request is canceled.

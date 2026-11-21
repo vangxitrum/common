@@ -72,9 +72,9 @@ type ElasticsearchConfig struct {
 	FlushInterval time.Duration `help:"how often a partial batch is flushed anyway" default:"5s"`
 	Timeout       time.Duration `help:"HTTP request timeout" default:"10s"`
 	IndexFields   []string      `help:"attributes to index for search; every other attribute still ships, under log.extra, unmapped; blank indexes service and role" default:""`
-	Service       string        `help:"service.name on every document; blank uses the hostname" default:""`
-	Role          string        `help:"service.role on every document: what this process does, such as api or worker" default:""`
-	Env           string        `help:"service.environment on every document: staging or production; blank writes no field; DEPLOY_ENV, when set, wins" default:""`
+	// service.name, service.role and service.environment are not set here:
+	// they come from the process's deployenv.Info (debug.info), passed with
+	// WithInfo, so its logs and its metrics carry the same values.
 }
 
 // SamplingConfig configures per-level count sampling.
@@ -103,14 +103,11 @@ var formats = map[string]logger.Format{
 	"json": logger.FormatJSON,
 }
 
-// Environments returns the values log.elasticsearch.env accepts besides blank.
-// Blank is accepted too and writes no field.
+// Environments returns the values service.environment can take besides
+// blank, which writes no field. The value comes from deployenv.Info.
 func Environments() []string {
 	return deployenv.Values()
 }
-
-// envSetting is the key log.elasticsearch.env is read from, for errors.
-const envSetting = "log.elasticsearch.env"
 
 // Levels returns the level names to suggest, in increasing severity. The
 // aliases ParseLevel also accepts are left out: one spelling per level is what
@@ -242,9 +239,9 @@ func (c Config) Validate() error {
 		}
 		// Dashboards and saved searches select an environment by exact
 		// match, so "prod" or "tue-staging" would ship records that no
-		// filter can find. DEPLOY_ENV, when set, is the value that ships, so
-		// it is checked here too.
-		if _, err := deployenv.Resolve(envSetting, c.Elasticsearch.Env); err != nil {
+		// filter can find. DEPLOY_ENV, when set, is the value that ships;
+		// debug.info.env is checked by Info.Resolve.
+		if _, err := deployenv.Lookup(); err != nil {
 			return Error.Wrap(err)
 		}
 	}
@@ -274,9 +271,14 @@ func Bootstrap() *slog.Logger {
 }
 
 // Option adjusts what New builds, for the parts of a handler that are not
-// configuration: a writer is the process's own, not something an operator
-// sets in a file.
-type Option func(*logger.Config)
+// this section's configuration: a writer the process holds, or the process
+// identity it shares with its metrics.
+type Option func(*options)
+
+type options struct {
+	output io.Writer
+	info   deployenv.Info
+}
 
 // WithOutput sends the console format to w instead of os.Stdout.
 //
@@ -284,7 +286,19 @@ type Option func(*logger.Config)
 // the process already holds - a test's buffer, or io.Discard for a process
 // that wants the handler for its sinks alone.
 func WithOutput(w io.Writer) Option {
-	return func(lc *logger.Config) { lc.Output = w }
+	return func(o *options) { o.output = w }
+}
+
+// WithInfo labels shipped documents with what this process is - usually
+// debug.Config.Info, the record its /metrics series carry too:
+// service.name (and Graylog's service when log.graylog.service is blank)
+// from Service, service.role from Role, service.environment from Env.
+// New resolves it, so DEPLOY_ENV wins over Env as it does for metrics.
+//
+// Without it a document's service.name is the hostname, it has no role, and
+// its environment is DEPLOY_ENV or none.
+func WithInfo(info deployenv.Info) Option {
+	return func(o *options) { o.info = info }
 }
 
 // New builds the real logger. The returned LevelVar is what the debug server's
@@ -292,6 +306,20 @@ func WithOutput(w io.Writer) Option {
 // restart; the returned Handler must be Shutdown before exit or buffered
 // records are lost.
 func New(cfg Config, opts ...Option) (*logger.Handler, *slog.LevelVar, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	info, err := o.info.Resolve()
+	if err != nil {
+		return nil, nil, Error.Wrap(err)
+	}
+	hostname, _ := os.Hostname()
+	service := info.Service
+	if service == "" {
+		service = hostname
+	}
+
 	level, err := ParseLevel(cfg.Level)
 	if err != nil {
 		return nil, nil, Error.Wrap(err)
@@ -344,32 +372,25 @@ func New(cfg Config, opts ...Option) (*logger.Handler, *slog.LevelVar, error) {
 		}
 	}
 
+	if o.output != nil {
+		lc.Output = o.output
+	}
+
 	if cfg.Graylog.Enabled {
-		service := cfg.Graylog.Service
-		if service == "" {
-			service, _ = os.Hostname()
+		graylogService := cfg.Graylog.Service
+		if graylogService == "" {
+			graylogService = service
 		}
 		lc.Graylog = &logger.GraylogConfig{
 			URL:         cfg.Graylog.URL,
 			Facility:    cfg.Graylog.Facility,
-			Service:     service,
+			Service:     graylogService,
 			Timeout:     cfg.Graylog.Timeout,
 			IndexFields: cfg.Graylog.IndexFields,
 		}
 	}
 
 	if cfg.Elasticsearch.Enabled {
-		// DEPLOY_ENV, when set, labels the documents; blank leaves the
-		// file's log.elasticsearch.env.
-		env, err := deployenv.Resolve(envSetting, cfg.Elasticsearch.Env)
-		if err != nil {
-			return nil, nil, Error.Wrap(err)
-		}
-		hostname, _ := os.Hostname()
-		esService := cfg.Elasticsearch.Service
-		if esService == "" {
-			esService = hostname
-		}
 		lc.Elasticsearch = &logger.ElasticsearchConfig{
 			URL:           cfg.Elasticsearch.URL,
 			DataStream:    cfg.Elasticsearch.DataStream,
@@ -381,9 +402,9 @@ func New(cfg Config, opts ...Option) (*logger.Handler, *slog.LevelVar, error) {
 			FlushInterval: cfg.Elasticsearch.FlushInterval,
 			Timeout:       cfg.Elasticsearch.Timeout,
 			IndexFields:   cfg.Elasticsearch.IndexFields,
-			Service:       esService,
-			Role:          cfg.Elasticsearch.Role,
-			Env:           env,
+			Service:       service,
+			Role:          info.Role,
+			Env:           info.Env,
 			Host:          hostname,
 		}
 	}
@@ -394,10 +415,6 @@ func New(cfg Config, opts ...Option) (*logger.Handler, *slog.LevelVar, error) {
 			Initial:    cfg.Sampling.Initial,
 			Thereafter: cfg.Sampling.Thereafter,
 		}
-	}
-
-	for _, opt := range opts {
-		opt(&lc)
 	}
 
 	handler, err := logger.New(lc)

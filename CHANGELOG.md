@@ -162,6 +162,39 @@ over FTP to the team file server, where they are served at
 
 ### Changed
 
+**Breaking: the debug server's `/metrics` is the monitor's scrape, and
+`stats/telemetry` is gone.** Services are no longer pushed from: the
+remote_write receiver and its hostname were removed, so the push client only
+logged failures. `/metrics` now serves raw cumulative values (it served
+since-last-scrape deltas) labelled `app`, `env`, `instance` and `role`, with
+the names and labels push sent, so dashboards built on pushed series keep
+working. `/mon/` and `PrometheusEndpoint` keep the delta view. Process stats
+(`stats/monitor`) are registered by the server itself.
+
+**One process identity for logs and metrics: `deployenv.Info`, configured as
+`debug.info.*`** (`service`, `env`, `role`, `instance`). The debug server
+labels `/metrics` with it and `logging.WithInfo(info)` stamps it on every log
+document (`service.name`, `service.role`, `service.environment`), so a process
+cannot be one thing in Kibana and another in Grafana. `GET /info` shows the
+resolved record. An env other than staging, production or blank fails
+`debug.Server.Run` and `logging.New`; `DEPLOY_ENV` still wins.
+
+Migrating a service:
+- `metrics.app`/`role`/`env`/`instance` and `log.elasticsearch.service`/
+  `role`/`env` become `debug.info.service`/`role`/`env`/`instance`. A
+  leftover old key is ignored (config logs it at debug level as unknown), so
+  a service that is not moved ships documents without its role.
+- `metrics.include-prefixes`, `exclude-prefixes`, `drop-quantiles` and
+  `include-default-gatherer` become `debug.metrics.*`; `metrics.url`,
+  `listen`, `interval` and the auth keys are gone with the push client.
+- Build the logger with `logging.New(cfg.Log, logging.WithInfo(info))`, where
+  `info, err := cfg.Debug.Info.Resolve()`.
+- For the monitor to scrape it, listen on `0.0.0.0:<port>` inside the
+  container and publish `127.0.0.1:<host port>:<port>`; the host's metrics
+  gateway forwards only `/metrics`.
+
+`logging.Option` is now `func(*options)`; `WithOutput` is unchanged for callers.
+
 **CI runs on the Go 1.26 `ci-builder` image.** The shared profile's default,
 `registry:5000/go:1.25` with `GOTOOLCHAIN=local`, cannot build a module whose
 `go.mod` requires Go 1.26, so `GO_IMAGE` is now pinned to
@@ -181,6 +214,10 @@ wanted, and a `Critical` with no error filed a call stack as
 should move to `log.origin.stack_trace`.**
 
 ### Fixed
+
+**Histogram bucket bounds that are whole tens are no longer truncated.**
+`formatFloat` trimmed trailing zeros from every bound, so a bucket of `10`
+or `100` was served as `le="1"`; bounds are now printed exactly.
 
 **The Elasticsearch sink files `PST`, `PTC` and `DEL` as POST, PATCH and
 DELETE.** The request line names those methods in three letters, and the sink

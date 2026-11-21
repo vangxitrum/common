@@ -176,8 +176,8 @@ type Config struct {
     Wallet struct {
         Password string `help:"wallet encryption password" secret:"true"`
     }
-    Telemetry struct {
-        BearerToken string `help:"remote write bearer token" secret:"optional"`
+    Upstream struct {
+        BearerToken string `help:"upstream API bearer token" secret:"optional"`
     }
 }
 ```
@@ -212,7 +212,7 @@ flag an operator sets and the help text, because reporting one at a time turns
 a single deployment fix into as many restarts as there are missing values.
 
 `secret:"optional"` is for a secret whose feature is off until it is
-configured, such as a telemetry bearer token. It still may not carry a shipped
+configured, such as an upstream API bearer token. It still may not carry a shipped
 default; it is just allowed to be empty.
 
 The two halves are one rule and neither works alone. Bind makes a shipped
