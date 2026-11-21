@@ -3,13 +3,16 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang/snappy"
@@ -17,6 +20,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"github.com/spacemonkeygo/monkit/v3"
 	"github.com/zeebo/errs/v2"
+	"golang.org/x/sync/errgroup"
 
 	"gitlab.internal/tuan.quang.tran/aioz-common/cycle"
 	"gitlab.internal/tuan.quang.tran/aioz-common/deployenv"
@@ -77,8 +81,20 @@ type Client struct {
 	cfg      Config
 
 	extraLabels []label
+	// reserved are the label names the client sets itself. A monkit tag or
+	// client_golang label with one of these names is dropped: a series with a
+	// duplicate label name is rejected by a remote_write receiver and fails a
+	// whole scrape.
+	reserved map[string]bool
 
 	loop *cycle.Cycle
+
+	closeOnce sync.Once
+	closed    chan struct{}
+
+	// failures counts consecutive failed pushes. Only the push loop touches
+	// it, so it needs no lock.
+	failures int
 }
 
 // Option customizes a Client.
@@ -145,7 +161,12 @@ func NewClient(log *slog.Logger, cfg Config, registry *monkit.Registry, opts ...
 			label{Name: "instance", Value: instance},
 			label{Name: "role", Value: cfg.Role},
 		),
-		loop: cycle.New(cfg.Interval),
+		loop:   cycle.New(cfg.Interval),
+		closed: make(chan struct{}),
+	}
+	client.reserved = map[string]bool{"__name__": true, "field": true}
+	for _, l := range client.extraLabels {
+		client.reserved[l.Name] = true
 	}
 
 	for _, opt := range opts {
@@ -158,30 +179,96 @@ func NewClient(log *slog.Logger, cfg Config, registry *monkit.Registry, opts ...
 	return client, nil
 }
 
-// Run pushes metrics every cfg.Interval until ctx is canceled or Close is
-// called. Run never exits because of a push failure: report errors are logged
-// and swallowed, so one bad interval (receiver down, timeout) never tears down
-// the lifecycle group around it. Run returns immediately, without pushing, if
-// the client is disabled (cfg.URL is empty).
+// Run pushes metrics every cfg.Interval when cfg.URL is set, and serves GET
+// /metrics on cfg.Listen when that is set, until ctx is canceled or Close is
+// called. It returns immediately if neither is set.
+//
+// Run never exits because of a push failure: report errors are logged and
+// swallowed, so one bad interval (receiver down, timeout) never tears down the
+// lifecycle group around it. Failing to listen does return an error, since
+// that is a misconfiguration the next interval will not fix.
 func (client *Client) Run(ctx context.Context) (err error) {
 	defer mon.Task()(&ctx)(&err)
 
-	if !client.cfg.Enabled() {
+	if !client.cfg.Enabled() && !client.cfg.Serving() {
 		return nil
 	}
 
-	return client.loop.Run(ctx, func(ctx context.Context) error {
-		if err := client.report(ctx); err != nil {
-			client.log.WarnContext(ctx, "telemetry push failed", slog.Any("error", err))
-		}
-		return nil
-	})
+	group, ctx := errgroup.WithContext(ctx)
+	if client.cfg.Serving() {
+		group.Go(func() error { return client.serve(ctx) })
+	}
+	if client.cfg.Enabled() {
+		group.Go(func() error {
+			return client.loop.Run(ctx, func(ctx context.Context) error {
+				client.pushOnce(ctx)
+				return nil
+			})
+		})
+	}
+	return group.Wait()
 }
 
-// Close stops Run and waits for it to return.
+// Close stops Run and waits for the push loop to return.
 func (client *Client) Close() error {
+	client.closeOnce.Do(func() { close(client.closed) })
 	client.loop.Close()
 	return nil
+}
+
+// serve answers GET /metrics on cfg.Listen until ctx is done or Close is
+// called.
+func (client *Client) serve(ctx context.Context) error {
+	listener, err := net.Listen("tcp", client.cfg.Listen)
+	if err != nil {
+		return Error.Errorf("listen on %q: %w", client.cfg.Listen, err)
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", client)
+	server := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      httpTimeout,
+	}
+
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-client.closed:
+		}
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = server.Shutdown(shutdownCtx)
+	}()
+
+	client.log.Info("telemetry serving /metrics", slog.String("addr", listener.Addr().String()))
+	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+		return Error.Errorf("serve /metrics: %w", err)
+	}
+	return nil
+}
+
+// pushOnce runs one report and logs per failure streak rather than per
+// interval: a receiver that stays unreachable would otherwise write a warning
+// every interval for as long as it is down. The first failure is a warning
+// with the error, the ones after it only count (push_failures), and the first
+// success after them says how many were missed.
+func (client *Client) pushOnce(ctx context.Context) {
+	err := client.report(ctx)
+	if err != nil {
+		mon.Counter("push_failures").Inc(1)
+		if client.failures == 0 {
+			client.log.WarnContext(ctx, "telemetry push failed; further failures are not logged until it recovers",
+				slog.Any("error", err))
+		}
+		client.failures++
+		return
+	}
+	if client.failures > 0 {
+		client.log.InfoContext(ctx, "telemetry push recovered", slog.Int("failed_pushes", client.failures))
+		client.failures = 0
+	}
 }
 
 // report walks the sources once, applies the cardinality filter, and pushes
@@ -242,7 +329,11 @@ func (client *Client) collectMonkit(now int64) []timeSeries {
 		)
 		labels = append(labels, client.extraLabels...)
 		for tag, tagVal := range tags {
-			labels = append(labels, label{Name: sanitize(tag), Value: tagVal})
+			name := sanitize(tag)
+			if client.reserved[name] {
+				continue
+			}
+			labels = append(labels, label{Name: name, Value: tagVal})
 		}
 
 		series = append(series, timeSeries{
@@ -275,7 +366,11 @@ func (client *Client) collectGatherer(now int64) []timeSeries {
 			base := make([]label, 0, len(m.GetLabel())+1+len(client.extraLabels))
 			base = append(base, client.extraLabels...)
 			for _, lp := range m.GetLabel() {
-				base = append(base, label{Name: sanitize(lp.GetName()), Value: lp.GetValue()})
+				name := sanitize(lp.GetName())
+				if client.reserved[name] {
+					continue
+				}
+				base = append(base, label{Name: name, Value: lp.GetValue()})
 			}
 			series = append(series, client.familySeries(name, base, m, now)...)
 		}
@@ -339,10 +434,10 @@ func (client *Client) familySeries(name string, base []label, m *dto.Metric, now
 }
 
 // push marshals series into a WriteRequest, snappy-compresses it, and POSTs it
-// to cfg.URL. On a request error, timeout or non-2xx response it logs at warn
-// and returns an error; the caller drops that batch rather than buffering or
-// retrying it, because the next interval resends the current cumulative value
-// anyway.
+// to cfg.URL. On a request error, timeout or non-2xx response it returns an
+// error, which pushOnce logs; the caller drops that batch rather than buffering
+// or retrying it, because the next interval resends the current cumulative
+// value anyway.
 func (client *Client) push(ctx context.Context, series []timeSeries) (err error) {
 	defer mon.Task()(&ctx)(&err)
 
@@ -361,19 +456,14 @@ func (client *Client) push(ctx context.Context, series []timeSeries) (err error)
 
 	resp, err := client.http.Do(httpReq)
 	if err != nil {
-		client.log.Warn("telemetry remote_write request failed",
-			slog.Any("error", err), slog.Int("series", len(series)))
 		return Error.Errorf("do request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode/100 != 2 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		client.log.Warn("telemetry remote_write push rejected",
-			slog.Int("status", resp.StatusCode),
-			slog.Int("series", len(series)),
-			slog.String("body", string(body)))
-		return Error.Errorf("remote_write push rejected: status=%d", resp.StatusCode)
+		return Error.Errorf("remote_write push rejected: status=%d series=%d body=%q",
+			resp.StatusCode, len(series), body)
 	}
 	return nil
 }
