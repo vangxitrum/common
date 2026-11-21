@@ -1,11 +1,13 @@
 # telemetry
 
-Pushes this process's metrics to a Prometheus remote_write receiver.
+Exports this process's metrics to Prometheus: pushed to a remote_write
+receiver (`metrics.url`), served on `GET /metrics` for a scrape
+(`metrics.listen`), or both. The series are the same either way, so a service
+can move from push to pull without changing a dashboard.
 
-It is the counterpart to [`stats/debug`](../debug)'s `/metrics`: that endpoint
-waits to be scraped, which needs the debug port reachable from wherever
-Prometheus runs. A service behind NAT, on a laptop, or on a VPS that only dials
-outward is not reachable, so it pushes instead. Both can run at once.
+This is not [`stats/debug`](../debug)'s `/metrics`. That one hands out
+since-last-scrape deltas and has no `app`/`env`/`instance`/`role` labels; this
+package always reports raw cumulative values with them.
 
 ```go
 client, err := telemetry.NewClient(log, cfg.Metrics, monkit.Default)
@@ -15,14 +17,15 @@ if err != nil {
 services.Add(lifecycle.Item{Name: "metrics", Run: client.Run, Close: client.Close})
 ```
 
-An empty `metrics.url` disables the client, so a service that has not been
-onboarded runs unchanged.
+With both `metrics.url` and `metrics.listen` empty, `Run` returns at once, so a
+service that has not been onboarded runs unchanged.
 
 ## Configuration
 
 | key | default | what |
 | --- | --- | --- |
-| `metrics.url` | `""` | remote_write endpoint; empty disables everything |
+| `metrics.url` | `""` | remote_write endpoint; empty disables pushing |
+| `metrics.listen` | `""` | address to serve `GET /metrics` on, e.g. `:9464`; empty disables it |
 | `metrics.app` | `""` | the `app` label |
 | `metrics.instance` | hostname | the `instance` label |
 | `metrics.role` | `""` | the `role` label |
@@ -61,15 +64,43 @@ collected - which is how a service with gin HTTP middleware gets
 summaries are flattened exactly as their text exposition would be, `+Inf`
 bucket included.
 
+## Being scraped
+
+Set `metrics.listen` (`AIOZ_METRICS_LISTEN=:9464`). In a container, listen on
+all interfaces inside it and publish the port on the host's loopback only, so
+the host's metrics gateway can reach it and nothing else can:
+
+```yaml
+services:
+  api:
+    environment:
+      AIOZ_METRICS_LISTEN: ":9464"
+      AIOZ_METRICS_URL: ""          # stop pushing once scraped
+    ports: ["127.0.0.1:19501:9464"] # unique per host; see aioz-monitor
+```
+
+The scrape job needs `honor_labels: true`. Without it Prometheus replaces this
+process's `instance` with the target address and renames the original to
+`exported_instance`, and the series no longer match what was pushed.
+
+The endpoint writes no `# TYPE` lines (everything is untyped) and no
+timestamps. A monkit tag or client_golang label named like a label the client
+sets itself (`app`, `env`, `instance`, `role`, `field`) is dropped, since a
+duplicate label name fails the whole scrape.
+
 ## Notes
 
 - **No deltas.** Unlike `stats/debug`'s endpoint, which hands out
   since-last-scrape deltas, this reads raw cumulative values: remote_write
   receivers expect monotonic counters and compute `rate()` themselves.
-- **No retries.** A failed push is logged and dropped rather than buffered.
-  The next interval sends the current cumulative value anyway, so the only
-  thing lost is resolution, and an unbounded buffer for a receiver that is
-  down would be a far worse failure.
+- **No retries.** A failed push is dropped rather than buffered. The next
+  interval sends the current cumulative value anyway, so the only thing lost is
+  resolution, and an unbounded buffer for a receiver that is down would be a
+  far worse failure.
+- **One log line per outage.** The first failed push is a warning with the
+  error, the ones after it only count in `push_failures`, and the first success
+  after them logs `telemetry push recovered` with the count. A receiver that
+  stays unreachable no longer writes a warning every interval.
 - **No generated protobuf.** The four remote_write messages are written to the
   wire by hand in `remotewrite.go`, so importing this package does not drag in
   protoc or the gogo/protobuf fork. `remotewrite_test.go` checks the encoding

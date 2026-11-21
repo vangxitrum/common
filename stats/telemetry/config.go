@@ -1,11 +1,10 @@
-// Package telemetry implements a Prometheus remote_write push client that
-// periodically walks a monkit registry and POSTs the collected series to an
-// external remote-write receiver (e.g. VictoriaMetrics, Cortex, Mimir, or
-// Prometheus's own remote-write receiver). It is a push counterpart to the
-// pull-based /metrics endpoint in stats/debug: that endpoint hands out
-// since-last-scrape deltas via monkit's DeltaTransformer, while this package
-// always reports raw cumulative values, since remote_write receivers expect
-// monotonic counters and compute rate()/increase() themselves.
+// Package telemetry exports a monkit registry to Prometheus, by remote_write
+// push to an external receiver (e.g. VictoriaMetrics, Cortex, Mimir, or
+// Prometheus's own remote-write receiver), by serving GET /metrics for a
+// scrape, or both. Either way the series are the same: raw cumulative values
+// with the app/env/instance/role labels. That differs from the /metrics
+// endpoint in stats/debug, which hands out since-last-scrape deltas via
+// monkit's DeltaTransformer and carries none of those labels.
 package telemetry
 
 import (
@@ -20,6 +19,11 @@ type Config struct {
 	// URL is the remote-write receiver endpoint, e.g.
 	// https://vps:9090/api/v1/write. Empty disables the client.
 	URL string `help:"Prometheus remote_write receiver URL; empty disables telemetry push" default:""`
+
+	// Listen, if set, serves the same series on GET /metrics at this
+	// address (e.g. ":9464") for a Prometheus to scrape. It is independent of
+	// URL: a service can push, be scraped, both, or neither.
+	Listen string `help:"address to serve GET /metrics on for a Prometheus scrape (e.g. :9464); empty disables it" default:""`
 
 	// App identifies this application in every pushed series (label "app").
 	App string `help:"app label attached to every pushed series" default:""`
@@ -80,6 +84,11 @@ type Config struct {
 // Enabled reports whether the push client should run.
 func (cfg Config) Enabled() bool {
 	return cfg.URL != ""
+}
+
+// Serving reports whether the /metrics endpoint should run.
+func (cfg Config) Serving() bool {
+	return cfg.Listen != ""
 }
 
 // quantileFields are the reservoir-sample field names monkit's
