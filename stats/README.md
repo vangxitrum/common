@@ -2,7 +2,8 @@
 
 The debug and observability packages of `aioz-common`. They bundle a single HTTP debug server that exposes:
 
-- **Monkit metrics** (p50 / p95 / p99 latencies, call counts, error rates) at `/metrics` in Prometheus format
+- **Monkit metrics** (p50 / p95 / p99 latencies, call counts, error rates) at `/metrics` in Prometheus format, cumulative and labelled with what the process is (`debug.info`): this is what the monitor scrapes
+- **Process identity** (service, env, role, instance) as JSON at `/info`, the same record `logging.WithInfo` stamps on every log document
 - **pprof** CPU, heap, goroutine, and trace profiles at `/debug/pprof/`
 - **Request frequency** ranked by URI at `/top`
 - **Build version** JSON at `/version/`
@@ -60,6 +61,7 @@ import (
 
     "github.com/spacemonkeygo/monkit/v3"
 
+    "gitlab.internal/tuan.quang.tran/aioz-common/deployenv"
     "gitlab.internal/tuan.quang.tran/aioz-common/stats/debug"
 )
 
@@ -75,6 +77,7 @@ func main() {
 
     srv := debug.NewServer(log, ln, monkit.Default, debug.Config{
         Addr: "0.0.0.0:6060",
+        Info: deployenv.Info{Service: "my-service", Role: "api"},
     })
 
     // Run alongside your main server
@@ -179,7 +182,8 @@ version.Register(nil)   // nil means monkit.Default
 | `GET /`                               | HTML index of all endpoints                              |
 | `GET /health`                         | Returns `OK` — use as liveness probe                     |
 | `GET /version/`                       | Build stamp JSON, from [`version`](../version/README.md) |
-| `GET /metrics`                        | Monkit stats in Prometheus exposition format             |
+| `GET /metrics`                        | Cumulative monkit stats, labelled with `/info`, in Prometheus text format |
+| `GET /info`                           | JSON `{service, env, role, instance}` as resolved at startup |
 | `GET /mon/`                           | Interactive monkit stats browser                         |
 | `GET /top`                            | HTTP request counts per path, ranked by frequency        |
 | `GET /debug/pprof/`                   | pprof index                                              |
@@ -219,32 +223,76 @@ runs it.
 
 ---
 
+## Configuration
+
+The `debug` prefix is the name the embedding struct gives the field.
+
+| key | default | meaning |
+| --- | --- | --- |
+| `debug.addr` | `127.0.0.1:0` | listen address; pin it for health checks and scrapes |
+| `debug.info.service` | (none) | the `app` label on every series and `service.name` on every log document |
+| `debug.info.env` | (none) | `staging`, `production` or blank; `DEPLOY_ENV`, when set, wins ([`deployenv`](../deployenv/README.md)); anything else fails `Run` |
+| `debug.info.role` | (none) | what this process does (`api`, `core`, `worker`): the `role` label and `service.role` |
+| `debug.info.instance` | hostname | the `instance` label; in a container the hostname is its short id |
+| `debug.metrics.drop-quantiles` | `true` | drop monkit's reservoir fields `r10`..`r99`, `rmin`, `rmax`; keeps count/sum/min/max |
+| `debug.metrics.include-prefixes` | (all) | serve only measurements starting with one of these |
+| `debug.metrics.exclude-prefixes` | (none) | drop measurements starting with one of these |
+| `debug.metrics.include-default-gatherer` | `false` | also serve prometheus/client_golang's default registry |
+
+One record labels both signals, so a process cannot be one thing in Kibana and
+another in Grafana. Resolve it once and hand it to the logger too:
+
+```go
+info, err := cfg.Debug.Info.Resolve()
+if err != nil {
+    return err
+}
+handler, level, err := logging.New(cfg.Log, logging.WithInfo(info))
+// ...
+srv := debug.NewServerWithLevel(log, ln, monkit.Default, cfg.Debug, level)
+```
+
+---
+
 ## Prometheus integration
 
-Point Prometheus at the `/metrics` endpoint. Example `prometheus.yml` scrape config:
+`/metrics` is what the monitor scrapes. A series looks like this:
+
+```
+process{field="uptime",app="aioz-map-parser",env="production",instance="b2fc57c82c76",role="api",scope="..."} 5231
+```
+
+- **Labels:** `app`, `env`, `instance` and `role` come from `debug.info` and
+  are on every line; blank ones are left out. A monkit tag with one of those
+  names (or `field`) is dropped, so the info always wins and a scrape never
+  sees a duplicate label.
+- **Values are cumulative,** read straight from the registry: use `rate()` and
+  `increase()`. (`/mon/` still shows the since-last-view deltas.)
+- **No `# TYPE` lines and no timestamps:** everything is untyped and stamped at
+  scrape time.
+- Process and runtime stats (`process`, `goroutines`, `runtime_memstats`, ...)
+  are always included: the server registers `stats/monitor`.
+
+**In production** the debug port is published on the host's loopback only,
+and the host's metrics gateway (aioz-monitor) forwards the monitor's scrape to
+`/metrics` alone, so pprof, `/control` and `/logging` never leave the machine:
+
+```yaml
+environment:
+  DEBUG_ADDR: 0.0.0.0:6060          # inside the container, so the port mapping reaches it
+ports: ["127.0.0.1:19501:6060"]     # never 0.0.0.0: Docker bypasses ufw
+```
+
+The scrape job must set `honor_labels: true` so the process's own `instance`
+wins over the target address. For a direct scrape:
 
 ```yaml
 scrape_configs:
   - job_name: my-service
+    honor_labels: true
     static_configs:
-      - targets:
-          - my-service-host:6060 # debug server address
-    metrics_path: /metrics
-    scrape_interval: 15s
+      - targets: [my-service-host:6060]
 ```
-
-The metrics use the Prometheus gauge type. A typical function produces labels like:
-
-```
-# TYPE mypackage_myfunc gauge
-mypackage_myfunc{scope="mypackage",kind="success_times",field="p99"} 0.0034
-mypackage_myfunc{scope="mypackage",kind="success_times",field="p95"} 0.0021
-mypackage_myfunc{scope="mypackage",kind="success_times",field="p50"} 0.0009
-mypackage_myfunc{scope="mypackage",kind="success_count",field="count"} 4821
-mypackage_myfunc{scope="mypackage",kind="error_count",field="count"} 3
-```
-
-> **Delta mode** — `/metrics` uses `DeltaTransformer`, so each scrape returns the change since the last scrape, not cumulative totals. This matches the Prometheus counter model. Use `rate()` and `increase()` in PromQL rather than raw values.
 
 ---
 

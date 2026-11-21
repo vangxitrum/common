@@ -34,7 +34,8 @@ func (tw *testWriter) Write(p []byte) (int, error) {
 func TestServer_PrometheusMetrics(t *testing.T) {
 	ctx := testcontext.New(t)
 	registry := monkit.NewRegistry()
-	srv := NewServer(testLogger(t), nil, registry, Config{})
+	// The endpoint alone: a Server also registers the process stats.
+	endpoint := NewPrometheusEndpoint(registry)
 
 	registry.ScopeNamed("test").Chain(
 		monkit.StatSourceFunc(func(cb func(key monkit.SeriesKey, field string, val float64)) {
@@ -47,7 +48,7 @@ func TestServer_PrometheusMetrics(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 	require.NoError(t, err)
-	srv.PrometheusEndpoint.PrometheusMetrics(rec, req)
+	endpoint.PrometheusMetrics(rec, req)
 
 	const (
 		m1 = `# TYPE m1 gauge

@@ -51,18 +51,33 @@ pointer, because `config` cannot bind pointer fields.
 (`0` keeps all).
 
 **Graylog GELF sink** (`log.graylog.*`): `enabled`, `url`, `facility`,
-`service` (blank uses the hostname), `timeout`, `index-fields` (blank sends
-all).
+`service` (blank uses the info's service, then the hostname), `timeout`,
+`index-fields` (blank sends all).
 
 **Elasticsearch sink** (`log.elasticsearch.*`): `enabled`, `url` (base URL, no
 path), `data-stream`, `bearer-token` / `api-key` / `username` + `password`,
-`batch-size`, `flush-interval`, `timeout`, `index-fields`, `service`, `role`,
-`env`. Blank `service` uses the hostname; `host.name` is always the hostname.
-`env` is stamped as `service.environment` and must be `staging`, `production`
-or blank (no field): staging and production of one service share a data
-stream, and this is the only field that tells their records apart.
-`DEPLOY_ENV`, when set, wins over `env` (see [`deployenv`](../deployenv/README.md)), so the deploy labels every service on a host with one value.
-It takes the same values, and anything else fails `Validate` and `New`.
+`batch-size`, `flush-interval`, `timeout`, `index-fields`. `host.name` is
+always the hostname.
+
+**What a document says the process is** comes from the process's
+`deployenv.Info` (`debug.info.*`, see [`stats`](../stats/README.md)), passed
+with `logging.WithInfo`. It is the record the debug server labels `/metrics`
+with, so logs and metrics of one process cannot disagree:
+
+| document field | from | without `WithInfo` |
+| --- | --- | --- |
+| `service.name` | `info.service` | the hostname |
+| `service.role` | `info.role` | no field |
+| `service.environment` | `info.env`, `DEPLOY_ENV` winning ([`deployenv`](../deployenv/README.md)) | `DEPLOY_ENV`, or no field |
+
+The env must be `staging`, `production` or blank: staging and production of
+one service share a data stream, and this is the field that tells them apart.
+Anything else fails `New` (and a bad `DEPLOY_ENV` fails `Validate` too).
+
+```go
+info, err := cfg.Debug.Info.Resolve()
+handler, levelVar, err := logging.New(cfg.Logging, logging.WithInfo(info))
+```
 
 **Sampling** (`log.sampling.*`): `enabled`, `tick` (the window), `initial`
 (records that always pass per window), `thereafter` (after the burst, every
