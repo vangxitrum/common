@@ -248,9 +248,13 @@ func indexPage(
 		line("<dt>", htmlLink("/mon/"), "</dt>")
 		line("<dd>HTML page listing the available Monkit metrics</dd>")
 		line("<dt>", htmlLink("/metrics"), "</dt>")
-		line("<dd>Cumulative metrics in Prometheus format, labeled with /info: what the monitor scrapes</dd>")
+		line(
+			"<dd>Cumulative metrics in Prometheus format, labeled with /info: what the monitor scrapes</dd>",
+		)
 		line("<dt>", htmlLink("/info"), "</dt>")
-		line("<dd>JSON of what this process is (service, env, role, instance), as its metrics and logs are labeled</dd>")
+		line(
+			"<dd>JSON of what this process is (service, env, role, instance), as its metrics and logs are labeled</dd>",
+		)
 		line("<dt>", htmlLink("/health"), "</dt>")
 		line("<dd>debugServer server health check</dd>")
 		if writeLogging {
@@ -307,7 +311,7 @@ func (server *Server) Close() error {
 	return Error.Wrap(server.server.Close())
 }
 
-// Info returns Config.Info as resolved at construction: DEPLOY_ENV applied,
+// Info returns Config.Info as resolved at construction: the env validated and
 // a blank instance filled in. It is the zero Info when Run would fail.
 func (server *Server) Info() deployenv.Info {
 	return server.info

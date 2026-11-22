@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -22,7 +23,12 @@ import (
 	"gitlab.internal/tuan.quang.tran/aioz-common/deployenv"
 )
 
-var testInfo = deployenv.Info{Service: "testapp", Env: "staging", Role: "api", Instance: "testinstance"}
+var testInfo = deployenv.Info{
+	Service:  "testapp",
+	Env:      "staging",
+	Role:     "api",
+	Instance: "testinstance",
+}
 
 // scrape GETs /metrics from a server built on registry and parses it the way
 // Prometheus would, returning each series' value keyed by its sorted label
@@ -31,7 +37,10 @@ func scrape(t *testing.T, srv *Server) map[string]float64 {
 	t.Helper()
 
 	rec := httptest.NewRecorder()
-	srv.server.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	srv.server.Handler.ServeHTTP(
+		rec,
+		httptest.NewRequest(http.MethodGet, "/metrics", nil),
+	)
 	require.Equal(t, http.StatusOK, rec.Code)
 	return parseExposition(t, rec.Body.Bytes())
 }
@@ -49,7 +58,10 @@ func parseExposition(t *testing.T, body []byte) map[string]float64 {
 			parts := make([]string, 0, 1+len(m.GetLabel()))
 			parts = append(parts, fmt.Sprintf("__name__=%q", name))
 			for _, lp := range m.GetLabel() {
-				parts = append(parts, fmt.Sprintf("%s=%q", lp.GetName(), lp.GetValue()))
+				parts = append(
+					parts,
+					fmt.Sprintf("%s=%q", lp.GetName(), lp.GetValue()),
+				)
 			}
 			sort.Strings(parts)
 			got["{"+strings.Join(parts, ",")+"}"] = m.GetUntyped().GetValue()
@@ -58,9 +70,12 @@ func parseExposition(t *testing.T, body []byte) map[string]float64 {
 	return got
 }
 
-func newTestServer(t *testing.T, registry *monkit.Registry, cfg Config) *Server {
+func newTestServer(
+	t *testing.T,
+	registry *monkit.Registry,
+	cfg Config,
+) *Server {
 	t.Helper()
-	t.Setenv(deployenv.Variable, "")
 	if cfg.Info == (deployenv.Info{}) {
 		cfg.Info = testInfo
 	}
@@ -74,13 +89,23 @@ func newTestServer(t *testing.T, registry *monkit.Registry, cfg Config) *Server 
 func TestMetricsAreLabeledWithTheInfo(t *testing.T) {
 	registry := monkit.NewRegistry()
 	scope := registry.ScopeNamed("testscope")
-	scope.Counter("widgets", monkit.NewSeriesTag("kind", "say \"hi\"\nback\\slash")).Inc(3)
-	scope.Counter("spoofed", monkit.NewSeriesTag("role", "from-tag"), monkit.NewSeriesTag("field", "x")).Inc(1)
+	scope.Counter("widgets", monkit.NewSeriesTag("kind", "say \"hi\"\nback\\slash")).
+		Inc(3)
+	scope.Counter("spoofed", monkit.NewSeriesTag("role", "from-tag"), monkit.NewSeriesTag("field", "x")).
+		Inc(1)
 
 	got := scrape(t, newTestServer(t, registry, Config{}))
 
-	require.Equal(t, 3.0, got[`{__name__="widgets",app="testapp",env="staging",field="value",instance="testinstance",kind="say \"hi\"\nback\\slash",role="api",scope="testscope"}`])
-	require.Equal(t, 1.0, got[`{__name__="spoofed",app="testapp",env="staging",field="value",instance="testinstance",role="api",scope="testscope"}`])
+	require.Equal(
+		t,
+		3.0,
+		got[`{__name__="widgets",app="testapp",env="staging",field="value",instance="testinstance",kind="say \"hi\"\nback\\slash",role="api",scope="testscope"}`],
+	)
+	require.Equal(
+		t,
+		1.0,
+		got[`{__name__="spoofed",app="testapp",env="staging",field="value",instance="testinstance",role="api",scope="testscope"}`],
+	)
 }
 
 // An info field left blank is not served as an empty label.
@@ -88,9 +113,20 @@ func TestMetricsOmitBlankInfoLabels(t *testing.T) {
 	registry := monkit.NewRegistry()
 	registry.ScopeNamed("s").Counter("c").Inc(1)
 
-	got := scrape(t, newTestServer(t, registry, Config{Info: deployenv.Info{Service: "svc", Instance: "i"}}))
+	got := scrape(
+		t,
+		newTestServer(
+			t,
+			registry,
+			Config{Info: deployenv.Info{Service: "svc", Instance: "i"}},
+		),
+	)
 
-	require.Equal(t, 1.0, got[`{__name__="c",app="svc",field="value",instance="i",scope="s"}`])
+	require.Equal(
+		t,
+		1.0,
+		got[`{__name__="c",app="svc",field="value",instance="i",scope="s"}`],
+	)
 }
 
 // The regression against the old delta /metrics: a second scrape returns the
@@ -119,17 +155,38 @@ func TestMetricsFlattenGathererHistograms(t *testing.T) {
 	histogram.Observe(0.5)
 	reg.MustRegister(histogram)
 
-	h := newMetricsHandler(testLogger(t), monkit.NewRegistry(), MetricsConfig{}, testInfo)
+	h := newMetricsHandler(
+		testLogger(t),
+		monkit.NewRegistry(),
+		MetricsConfig{},
+		testInfo,
+	)
 	h.gatherer = reg
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	got := parseExposition(t, rec.Body.Bytes())
 
 	base := `app="testapp",env="staging",instance="testinstance"`
-	require.Equal(t, 0.0, got[`{__name__="request_seconds_bucket",`+base+`,le="0.1",role="api"}`])
-	require.Equal(t, 1.0, got[`{__name__="request_seconds_bucket",`+base+`,le="10",role="api"}`])
-	require.Equal(t, 1.0, got[`{__name__="request_seconds_bucket",`+base+`,le="+Inf",role="api"}`])
-	require.Equal(t, 1.0, got[`{__name__="request_seconds_count",`+base+`,role="api"}`])
+	require.Equal(
+		t,
+		0.0,
+		got[`{__name__="request_seconds_bucket",`+base+`,le="0.1",role="api"}`],
+	)
+	require.Equal(
+		t,
+		1.0,
+		got[`{__name__="request_seconds_bucket",`+base+`,le="10",role="api"}`],
+	)
+	require.Equal(
+		t,
+		1.0,
+		got[`{__name__="request_seconds_bucket",`+base+`,le="+Inf",role="api"}`],
+	)
+	require.Equal(
+		t,
+		1.0,
+		got[`{__name__="request_seconds_count",`+base+`,role="api"}`],
+	)
 }
 
 // Prometheus asks for gzip; a large registry is mostly repeated label text.
@@ -148,22 +205,35 @@ func TestMetricsGzip(t *testing.T) {
 	require.NoError(t, err)
 	body, err := io.ReadAll(zr)
 	require.NoError(t, err)
-	require.Contains(t, parseExposition(t, body),
-		`{__name__="c",app="testapp",env="staging",field="value",instance="testinstance",role="api",scope="s"}`)
+	require.Contains(
+		t,
+		parseExposition(t, body),
+		`{__name__="c",app="testapp",env="staging",field="value",instance="testinstance",role="api",scope="s"}`,
+	)
 }
 
-// /info shows what the series are labeled with, DEPLOY_ENV applied.
+// /info shows what the series are labeled with, a blank instance filled in.
 func TestInfoServesTheResolvedRecord(t *testing.T) {
-	t.Setenv(deployenv.Variable, "production")
-	srv := NewServer(testLogger(t), nil, monkit.NewRegistry(), Config{Info: testInfo})
+	info := testInfo
+	info.Instance = ""
+	srv := NewServer(
+		testLogger(t),
+		nil,
+		monkit.NewRegistry(),
+		Config{Info: info},
+	)
 
 	rec := httptest.NewRecorder()
-	srv.server.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/info", nil))
+	srv.server.Handler.ServeHTTP(
+		rec,
+		httptest.NewRequest(http.MethodGet, "/info", nil),
+	)
 
 	var got deployenv.Info
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	want := testInfo
-	want.Env = "production"
+	host, _ := os.Hostname()
+	want := info
+	want.Instance = host
 	require.Equal(t, want, got)
 	require.Equal(t, want, srv.Info())
 }
@@ -171,12 +241,20 @@ func TestInfoServesTheResolvedRecord(t *testing.T) {
 // A typo in the env stops startup instead of serving series no dashboard
 // selects.
 func TestRunFailsOnAnUnknownEnv(t *testing.T) {
-	t.Setenv(deployenv.Variable, "")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer func() { _ = listener.Close() }()
 
-	srv := NewServer(testLogger(t), listener, monkit.NewRegistry(), Config{Info: deployenv.Info{Env: "prod"}})
+	srv := NewServer(
+		testLogger(t),
+		listener,
+		monkit.NewRegistry(),
+		Config{Info: deployenv.Info{Env: "prod"}},
+	)
 
-	require.ErrorContains(t, srv.Run(context.Background()), deployenv.InfoEnvSetting)
+	require.ErrorContains(
+		t,
+		srv.Run(context.Background()),
+		deployenv.InfoEnvSetting,
+	)
 }

@@ -231,7 +231,7 @@ The `debug` prefix is the name the embedding struct gives the field.
 | --- | --- | --- |
 | `debug.addr` | `127.0.0.1:0` | listen address; pin it for health checks and scrapes |
 | `debug.info.service` | (none) | the `app` label on every series and `service.name` on every log document |
-| `debug.info.env` | (none) | `staging`, `production` or blank; `DEPLOY_ENV`, when set, wins ([`deployenv`](../deployenv/README.md)); anything else fails `Run` |
+| `debug.info.env` | (none) | `staging`, `production` or blank ([`deployenv`](../deployenv/README.md)); anything else fails `Run` |
 | `debug.info.role` | (none) | what this process does (`api`, `core`, `worker`): the `role` label and `service.role` |
 | `debug.info.instance` | hostname | the `instance` label; in a container the hostname is its short id |
 | `debug.metrics.drop-quantiles` | `true` | drop monkit's reservoir fields `r10`..`r99`, `rmin`, `rmax`; keeps count/sum/min/max |

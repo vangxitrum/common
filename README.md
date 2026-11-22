@@ -15,7 +15,7 @@ go get gitlab.internal/tuan.quang.tran/aioz-common
 | [`aioz-common/config`](config/README.md) | `config` | Struct-tag driven configuration: defaults, help text and persistence rules on the struct; binds to flags, loads YAML + environment, generates a documented default config file. |
 | [`aioz-common/logger`](logger/README.md) | `logger` | A `slog.Handler` adding async dispatch, buffered/rotating file output, Graylog (GELF) shipping and per-level sampling on top of stdlib `log/slog`. |
 | [`aioz-common/logger/logtest`](logger/logtest/README.md) | `logtest` | Loggers for tests: one writing into `t.Log`, and a `Recorder` that keeps every record - message, level, flattened attributes, errors as errors - for assertions. |
-| [`aioz-common/deployenv`](deployenv/README.md) | `deployenv` | The deployment label, `staging` or `production`, from `DEPLOY_ENV`. `Info` is the one record (service, env, role, instance) the debug server labels `/metrics` with and `logging.WithInfo` stamps on log documents, so logs and metrics of one process cannot be labelled differently; any other env fails startup. |
+| [`aioz-common/deployenv`](deployenv/README.md) | `deployenv` | The deployment label, `staging` or `production`, configured as `debug.info.env`. `Info` is the one record (service, env, role, instance) the debug server labels `/metrics` with and `logging.WithInfo` stamps on log documents, so logs and metrics of one process cannot be labelled differently; any other env fails startup. |
 | [`aioz-common/logging`](logging/README.md) | `logging` | The config layer over `logger`: the `Config` that builds the process handler, plus level/format parsing and a pre-config `Bootstrap` logger. |
 | [`aioz-common/apierr`](apierr/README.md) | `apierr` | Errors that cross the HTTP boundary: status, machine-readable reason slug and underlying cause, plus `Trace`/`Tags` for reaching the origin stack through a wrap chain. A service defines its own reasons on top. |
 | [`aioz-common/lifecycle`](lifecycle/README.md) | `lifecycle` | Starts a service's components together and closes them in reverse order, with named goroutines, pprof labels and a shutdown-timeout stack dump. |
@@ -86,7 +86,7 @@ aioz-common/
 ├── lifecycle/        # component start/stop
 ├── logger/           # the slog.Handler
 ├── jwt/              # signed tokens, algorithm pinned
-├── deployenv/        # the DEPLOY_ENV deployment label
+├── deployenv/        # the deployment label and process Info
 ├── logging/          # its configuration
 ├── lrucache/         # LRU + TTL + single-flight fill
 ├── memory/           # byte counts with units
