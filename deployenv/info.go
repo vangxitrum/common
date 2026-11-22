@@ -20,9 +20,8 @@ type Info struct {
 	// Service names the service: the "app" label on every series and
 	// service.name on every log document.
 	Service string `json:"service" help:"service name: the app label on every series and service.name on every log document" default:""`
-	// Env is the deployment: staging, production or blank. DEPLOY_ENV, when
-	// set, wins (see Resolve).
-	Env string `json:"env" help:"deployment: staging or production; blank writes no label; DEPLOY_ENV, when set, wins" default:""`
+	// Env is the deployment: staging, production or blank.
+	Env string `json:"env" help:"deployment: staging or production; blank writes no label" default:""`
 	// Role is what this process does within the service, such as api, core
 	// or worker: the "role" label and service.role.
 	Role string `json:"role" help:"what this process does, such as api or worker: the role label and service.role" default:""`
@@ -31,16 +30,13 @@ type Info struct {
 	Instance string `json:"instance" help:"instance label; blank resolves to the hostname (a container's id) at startup" default:""`
 }
 
-// Resolve returns the record a process runs under: DEPLOY_ENV applied over
-// Env (see Resolve's package function), the result validated, and a blank
+// Resolve returns the record a process runs under: Env validated and a blank
 // Instance filled from the hostname or the container id. Call it once at
 // startup and pass the result on.
 func (info Info) Resolve() (Info, error) {
-	env, err := Resolve(InfoEnvSetting, info.Env)
-	if err != nil {
+	if err := Validate(InfoEnvSetting, info.Env); err != nil {
 		return Info{}, err
 	}
-	info.Env = env
 	if info.Instance == "" {
 		info.Instance = instanceID()
 	}

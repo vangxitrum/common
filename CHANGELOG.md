@@ -177,7 +177,8 @@ labels `/metrics` with it and `logging.WithInfo(info)` stamps it on every log
 document (`service.name`, `service.role`, `service.environment`), so a process
 cannot be one thing in Kibana and another in Grafana. `GET /info` shows the
 resolved record. An env other than staging, production or blank fails
-`debug.Server.Run` and `logging.New`; `DEPLOY_ENV` still wins.
+`debug.Server.Run` and `logging.New`. `DEPLOY_ENV` is no longer read:
+`debug.info.env` is the only source of the env.
 
 Migrating a service:
 - `metrics.app`/`role`/`env`/`instance` and `log.elasticsearch.service`/

@@ -5,17 +5,14 @@ import (
 	"testing"
 )
 
-// The deploy owns env: DEPLOY_ENV wins over debug.info.env, a blank instance
-// becomes the hostname, and the rest passes through.
+// A blank instance becomes the hostname, and the rest passes through.
 func TestInfoResolve(t *testing.T) {
-	t.Setenv(Variable, "staging")
-
 	got, err := Info{Service: "svc", Env: "production", Role: "api"}.Resolve()
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
 	host, _ := os.Hostname()
-	want := Info{Service: "svc", Env: "staging", Role: "api", Instance: host}
+	want := Info{Service: "svc", Env: "production", Role: "api", Instance: host}
 	if got != want {
 		t.Errorf("Resolve = %+v, want %+v", got, want)
 	}
@@ -30,8 +27,6 @@ func TestInfoResolve(t *testing.T) {
 }
 
 func TestInfoResolveRejectsAnUnknownEnv(t *testing.T) {
-	t.Setenv(Variable, "")
-
 	if _, err := (Info{Env: "prod"}).Resolve(); err == nil {
 		t.Fatal("Resolve accepted env \"prod\"")
 	}

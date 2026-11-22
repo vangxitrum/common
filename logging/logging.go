@@ -20,14 +20,14 @@ import (
 // because aioz-config cannot bind pointer fields: each optional sink is gated
 // by its own Enabled flag instead.
 type Config struct {
-	Level           string `help:"minimum level: debug, info, warn, error" default:"info" devDefault:"debug" user:"true"`
-	Format          string `help:"encoding: text or json" default:"text" releaseDefault:"json" user:"true"`
-	AddSource       bool   `help:"annotate records with source file:line" default:"false" devDefault:"true"`
+	Level           string `help:"minimum level: debug, info, warn, error" default:"info"  devDefault:"debug" user:"true"`
+	Format          string `help:"encoding: text or json"                  default:"text"                     user:"true" releaseDefault:"json"`
+	AddSource       bool   `help:"annotate records with source file:line"  default:"false" devDefault:"true"`
 	AsyncBufferSize int    `help:"records buffered before dropping starts" default:"4096"`
 
 	Redact []string `help:"attribute keys whose values are logged as [redacted], beyond the built-in password, token, authorization, cookie and api_key family" default:""`
 
-	Output      string `help:"where the console format is written: stdout, stderr, or a file path" default:""`
+	Output      string `help:"where the console format is written: stdout, stderr, or a file path"                                                            default:""`
 	CustomLevel string `help:"per-component minimum levels as COMPONENT=LEVEL pairs, e.g. audit=warn,relay=error; a component is the \"component\" attribute" default:""`
 
 	StacktraceLevel string `help:"attach the call stack of the log statement, as \"callstack\", to every record at or above this level (debug, info, warn, error, critical); blank disables it" default:""`
@@ -40,37 +40,37 @@ type Config struct {
 
 // FileConfig configures the rotating file sink.
 type FileConfig struct {
-	Enabled       bool          `help:"write logs to a file as well as stdout" default:"false"`
-	Path          string        `help:"log file path" default:"$CONFDIR/logs/service.log" path:"true"`
-	Format        string        `help:"file encoding: text or json" default:"json"`
-	BufferSize    int           `help:"write buffer size in bytes" default:"65536"`
-	FlushInterval time.Duration `help:"how often the buffer is flushed" default:"5s"`
+	Enabled       bool          `help:"write logs to a file as well as stdout"          default:"false"`
+	Path          string        `help:"log file path"                                   default:"$CONFDIR/logs/service.log" path:"true"`
+	Format        string        `help:"file encoding: text or json"                     default:"json"`
+	BufferSize    int           `help:"write buffer size in bytes"                      default:"65536"`
+	FlushInterval time.Duration `help:"how often the buffer is flushed"                 default:"5s"`
 	MaxSize       int64         `help:"rotate once the file exceeds this size in bytes" default:"104857600"`
-	MaxBackups    int           `help:"rotated files to keep; 0 keeps all" default:"7"`
+	MaxBackups    int           `help:"rotated files to keep; 0 keeps all"              default:"7"`
 }
 
 // GraylogConfig configures the GELF HTTP sink.
 type GraylogConfig struct {
-	Enabled     bool          `help:"ship logs to Graylog" default:"false"`
-	URL         string        `help:"GELF HTTP input endpoint" default:""`
-	Facility    string        `help:"syslog facility name" default:"aioz"`
+	Enabled     bool          `help:"ship logs to Graylog"                     default:"false"`
+	URL         string        `help:"GELF HTTP input endpoint"                 default:""`
+	Facility    string        `help:"syslog facility name"                     default:"aioz"`
 	Service     string        `help:"GELF host field; blank uses the hostname" default:""`
-	Timeout     time.Duration `help:"HTTP request timeout" default:"5s"`
-	IndexFields []string      `help:"attributes to index; blank sends all" default:""`
+	Timeout     time.Duration `help:"HTTP request timeout"                     default:"5s"`
+	IndexFields []string      `help:"attributes to index; blank sends all"     default:""`
 }
 
 // ElasticsearchConfig configures the Elasticsearch bulk sink.
 type ElasticsearchConfig struct {
-	Enabled       bool          `help:"ship logs to Elasticsearch" default:"false"`
-	URL           string        `noflag:"true" help:"Elasticsearch base URL, no path" default:""`
-	DataStream    string        `help:"target data stream; should match the logs-aioz-* index template" default:"logs-aioz-default"`
-	BearerToken   string        `noflag:"true" user:"true" help:"bearer token, for a proxy that swaps in the real credentials" default:""`
-	APIKey        string        `user:"true" help:"Elasticsearch API key, when talking to it directly" default:""`
-	Username      string        `user:"true" help:"basic auth username" default:""`
-	Password      string        `user:"true" help:"basic auth password" default:""`
-	BatchSize     int           `help:"records buffered before a bulk flush" default:"500"`
-	FlushInterval time.Duration `help:"how often a partial batch is flushed anyway" default:"5s"`
-	Timeout       time.Duration `help:"HTTP request timeout" default:"10s"`
+	Enabled       bool          `help:"ship logs to Elasticsearch"                                                                                                   default:"false"`
+	URL           string        `help:"Elasticsearch base URL, no path"                                                                                              default:""                  noflag:"true"`
+	DataStream    string        `help:"target data stream; should match the logs-aioz-* index template"                                                              default:"logs-aioz-default"`
+	BearerToken   string        `help:"bearer token, for a proxy that swaps in the real credentials"                                                                 default:""                  noflag:"true" user:"true"`
+	APIKey        string        `help:"Elasticsearch API key, when talking to it directly"                                                                           default:""                                user:"true"`
+	Username      string        `help:"basic auth username"                                                                                                          default:""                                user:"true"`
+	Password      string        `help:"basic auth password"                                                                                                          default:""                                user:"true"`
+	BatchSize     int           `help:"records buffered before a bulk flush"                                                                                         default:"500"`
+	FlushInterval time.Duration `help:"how often a partial batch is flushed anyway"                                                                                  default:"5s"`
+	Timeout       time.Duration `help:"HTTP request timeout"                                                                                                         default:"10s"`
 	IndexFields   []string      `help:"attributes to index for search; every other attribute still ships, under log.extra, unmapped; blank indexes service and role" default:""`
 	// service.name, service.role and service.environment are not set here:
 	// they come from the process's deployenv.Info (debug.info), passed with
@@ -79,9 +79,9 @@ type ElasticsearchConfig struct {
 
 // SamplingConfig configures per-level count sampling.
 type SamplingConfig struct {
-	Enabled    bool          `help:"rate limit repetitive records" default:"false"`
-	Tick       time.Duration `help:"sampling window" default:"1s"`
-	Initial    int           `help:"records that always pass per window" default:"100"`
+	Enabled    bool          `help:"rate limit repetitive records"            default:"false"`
+	Tick       time.Duration `help:"sampling window"                          default:"1s"`
+	Initial    int           `help:"records that always pass per window"      default:"100"`
 	Thereafter int           `help:"after the burst, every Nth record passes" default:"100"`
 }
 
@@ -180,7 +180,10 @@ func ParseCustomLevel(spec string) (map[string]slog.Level, error) {
 		name, value, ok := strings.Cut(pair, "=")
 		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
 		if !ok || name == "" {
-			return nil, Error.Errorf("custom level %q: want COMPONENT=LEVEL", pair)
+			return nil, Error.Errorf(
+				"custom level %q: want COMPONENT=LEVEL",
+				pair,
+			)
 		}
 		level, err := ParseLevel(value)
 		if err != nil {
@@ -201,7 +204,11 @@ func openOutput(output string) (io.Writer, error) {
 	case "stderr":
 		return os.Stderr, nil
 	default:
-		f, err := os.OpenFile(output, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		f, err := os.OpenFile(
+			output,
+			os.O_CREATE|os.O_WRONLY|os.O_APPEND,
+			0o644,
+		)
 		if err != nil {
 			return nil, Error.Wrap(err)
 		}
@@ -225,36 +232,42 @@ func (c Config) Validate() error {
 	}
 	if c.Elasticsearch.Enabled {
 		if c.Elasticsearch.URL == "" {
-			return Error.Errorf("log.elasticsearch.url is required when log.elasticsearch.enabled is true")
+			return Error.Errorf(
+				"log.elasticsearch.url is required when log.elasticsearch.enabled is true",
+			)
 		}
 		if !strings.HasPrefix(c.Elasticsearch.URL, "http://") &&
 			!strings.HasPrefix(c.Elasticsearch.URL, "https://") {
 			// Without a scheme the sink builds a request that cannot be sent,
 			// and the failure arrives once per flush, at the transport, with
 			// nothing in the configuration to point at.
-			return Error.Errorf("log.elasticsearch.url must start with http:// or https://")
+			return Error.Errorf(
+				"log.elasticsearch.url must start with http:// or https://",
+			)
 		}
-		if strings.HasSuffix(strings.TrimSuffix(c.Elasticsearch.URL, "/"), "/_bulk") {
-			return Error.Errorf("log.elasticsearch.url is the base URL; the sink appends /_bulk itself")
-		}
-		// Dashboards and saved searches select an environment by exact
-		// match, so "prod" or "tue-staging" would ship records that no
-		// filter can find. DEPLOY_ENV, when set, is the value that ships;
-		// debug.info.env is checked by Info.Resolve.
-		if _, err := deployenv.Lookup(); err != nil {
-			return Error.Wrap(err)
+		if strings.HasSuffix(
+			strings.TrimSuffix(c.Elasticsearch.URL, "/"),
+			"/_bulk",
+		) {
+			return Error.Errorf(
+				"log.elasticsearch.url is the base URL; the sink appends /_bulk itself",
+			)
 		}
 	}
 	if c.File.Enabled {
 		if c.File.Path == "" {
-			return Error.Errorf("log.file.path is required when log.file.enabled is true")
+			return Error.Errorf(
+				"log.file.path is required when log.file.enabled is true",
+			)
 		}
 		if _, err := ParseFormat(c.File.Format); err != nil {
 			return Error.Wrap(err)
 		}
 	}
 	if c.Graylog.Enabled && c.Graylog.URL == "" {
-		return Error.Errorf("log.graylog.url is required when log.graylog.enabled is true")
+		return Error.Errorf(
+			"log.graylog.url is required when log.graylog.enabled is true",
+		)
 	}
 	return nil
 }
@@ -293,10 +306,10 @@ func WithOutput(w io.Writer) Option {
 // debug.Config.Info, the record its /metrics series carry too:
 // service.name (and Graylog's service when log.graylog.service is blank)
 // from Service, service.role from Role, service.environment from Env.
-// New resolves it, so DEPLOY_ENV wins over Env as it does for metrics.
+// New resolves it, so a bad Env fails New as it fails the debug server's Run.
 //
-// Without it a document's service.name is the hostname, it has no role, and
-// its environment is DEPLOY_ENV or none.
+// Without it a document's service.name is the hostname, and it has no role
+// and no environment.
 func WithInfo(info deployenv.Info) Option {
 	return func(o *options) { o.info = info }
 }

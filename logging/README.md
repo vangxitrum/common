@@ -68,11 +68,11 @@ with, so logs and metrics of one process cannot disagree:
 | --- | --- | --- |
 | `service.name` | `info.service` | the hostname |
 | `service.role` | `info.role` | no field |
-| `service.environment` | `info.env`, `DEPLOY_ENV` winning ([`deployenv`](../deployenv/README.md)) | `DEPLOY_ENV`, or no field |
+| `service.environment` | `info.env` ([`deployenv`](../deployenv/README.md)) | no field |
 
 The env must be `staging`, `production` or blank: staging and production of
 one service share a data stream, and this is the field that tells them apart.
-Anything else fails `New` (and a bad `DEPLOY_ENV` fails `Validate` too).
+Anything else fails `New`.
 
 ```go
 info, err := cfg.Debug.Info.Resolve()

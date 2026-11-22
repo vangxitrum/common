@@ -119,7 +119,10 @@ func TestWithOutputRedirectsTheConsole(t *testing.T) {
 	t.Parallel()
 
 	var buf bytes.Buffer
-	h, _, err := logging.New(logging.Config{Level: "info", Format: "text"}, logging.WithOutput(&buf))
+	h, _, err := logging.New(
+		logging.Config{Level: "info", Format: "text"},
+		logging.WithOutput(&buf),
+	)
 	require.NoError(t, err)
 
 	slog.New(h).Info("redirected")
@@ -228,7 +231,11 @@ func TestParseStacktraceLevel(t *testing.T) {
 func TestValidateRejectsABadStacktraceLevel(t *testing.T) {
 	t.Parallel()
 
-	cfg := logging.Config{Level: "info", Format: "text", StacktraceLevel: "loud"}
+	cfg := logging.Config{
+		Level:           "info",
+		Format:          "text",
+		StacktraceLevel: "loud",
+	}
 	require.Error(t, cfg.Validate())
 
 	cfg.StacktraceLevel = "error"
@@ -282,11 +289,14 @@ func TestNewWithNoStacktraceLevelAttachesNothing(t *testing.T) {
 
 // debug.info.env is matched exactly by dashboards, so a near miss fails New.
 func TestNewRejectsAnUnknownInfoEnv(t *testing.T) {
-	t.Setenv(deployenv.Variable, "")
-
 	for _, env := range []string{"prod", "tue-staging", "Production", " staging"} {
-		_, _, err := logging.New(defaults(),
-			logging.WithOutput(io.Discard), logging.WithInfo(deployenv.Info{Env: env}))
+		_, _, err := logging.New(
+			defaults(),
+			logging.WithOutput(
+				io.Discard,
+			),
+			logging.WithInfo(deployenv.Info{Env: env}),
+		)
 		require.ErrorContains(t, err, deployenv.InfoEnvSetting, env)
 	}
 }
@@ -295,24 +305,30 @@ func TestNewRejectsAnUnknownInfoEnv(t *testing.T) {
 // logging.New with the process's info, a log call, and the bulk request a
 // real Elasticsearch would receive. It returns the one document that request
 // carried.
-func shipOne(t *testing.T, cfg logging.Config, info deployenv.Info) map[string]any {
+func shipOne(
+	t *testing.T,
+	cfg logging.Config,
+	info deployenv.Info,
+) map[string]any {
 	t.Helper()
 
 	docs := make(chan map[string]any, 4)
-	es := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		lines := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
-		for i := 1; i < len(lines); i += 2 {
-			var doc map[string]any
-			if json.Unmarshal([]byte(lines[i]), &doc) == nil {
-				docs <- doc
+	es := httptest.NewServer(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
 			}
-		}
-	}))
+			lines := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
+			for i := 1; i < len(lines); i += 2 {
+				var doc map[string]any
+				if json.Unmarshal([]byte(lines[i]), &doc) == nil {
+					docs <- doc
+				}
+			}
+		}),
+	)
 	t.Cleanup(es.Close)
 
 	cfg.Elasticsearch.Enabled = true
@@ -323,7 +339,11 @@ func shipOne(t *testing.T, cfg logging.Config, info deployenv.Info) map[string]a
 	cfg.Elasticsearch.Timeout = 5 * time.Second
 	require.NoError(t, cfg.Validate())
 
-	handler, _, err := logging.New(cfg, logging.WithOutput(io.Discard), logging.WithInfo(info))
+	handler, _, err := logging.New(
+		cfg,
+		logging.WithOutput(io.Discard),
+		logging.WithInfo(info),
+	)
 	require.NoError(t, err)
 	slog.New(handler).Info("hello")
 	require.NoError(t, shutdown(handler))
@@ -347,9 +367,11 @@ func serviceField(t *testing.T, doc map[string]any, name string) any {
 // The point of WithInfo: a document carries the same service, role and env
 // the process's /metrics series do (app, role, env).
 func TestNewStampsTheInfoOnShippedDocuments(t *testing.T) {
-	t.Setenv(deployenv.Variable, "")
-
-	doc := shipOne(t, defaults(), deployenv.Info{Service: "svc", Env: "production", Role: "api"})
+	doc := shipOne(
+		t,
+		defaults(),
+		deployenv.Info{Service: "svc", Env: "production", Role: "api"},
+	)
 
 	require.Equal(t, "svc", serviceField(t, doc, "name"))
 	require.Equal(t, "api", serviceField(t, doc, "role"))
@@ -359,53 +381,10 @@ func TestNewStampsTheInfoOnShippedDocuments(t *testing.T) {
 // Without an info, a document is still attributable: service.name is the
 // hostname.
 func TestNewWithoutInfoNamesTheHost(t *testing.T) {
-	t.Setenv(deployenv.Variable, "")
-
 	doc := shipOne(t, defaults(), deployenv.Info{})
 
 	host, _ := os.Hostname()
 	require.Equal(t, host, serviceField(t, doc, "name"))
 	require.Nil(t, serviceField(t, doc, "role"))
-}
-
-// The deploy owns the label: DEPLOY_ENV wins over debug.info.env, so every
-// service on a host ships under the one value the deploy set.
-func TestNewDeployEnvWinsOverTheInfo(t *testing.T) {
-	t.Setenv(deployenv.Variable, "staging")
-
-	doc := shipOne(t, defaults(), deployenv.Info{Env: "production"})
-
-	require.Equal(t, "staging", serviceField(t, doc, "environment"))
-}
-
-// A service whose info never set env still gets the label from the deploy.
-func TestNewDeployEnvLabelsABlankInfo(t *testing.T) {
-	t.Setenv(deployenv.Variable, "production")
-
-	doc := shipOne(t, defaults(), deployenv.Info{})
-
-	require.Equal(t, "production", serviceField(t, doc, "environment"))
-}
-
-// The host agent's AIOZ_ENV is not the deployment label.
-func TestNewIgnoresAIOZEnv(t *testing.T) {
-	t.Setenv(deployenv.Variable, "")
-	t.Setenv("AIOZ_ENV", "production")
-
-	doc := shipOne(t, defaults(), deployenv.Info{})
-
 	require.Nil(t, serviceField(t, doc, "environment"))
-}
-
-func TestValidateRejectsAnUnknownDeployEnv(t *testing.T) {
-	t.Setenv(deployenv.Variable, "prod")
-
-	cfg := defaults()
-	cfg.Elasticsearch.Enabled = true
-	cfg.Elasticsearch.URL = "https://es.example"
-
-	require.ErrorContains(t, cfg.Validate(), deployenv.Variable)
-
-	_, _, err := logging.New(cfg, logging.WithOutput(io.Discard))
-	require.ErrorContains(t, err, deployenv.Variable)
 }
