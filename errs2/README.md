@@ -20,6 +20,12 @@ ignore its error log. `IsCanceled` and `IgnoreCanceled` separate "the context
 went away, as designed" from a real fault, including through a wrap chain and
 through a combined multi-error.
 
+`IgnoreCanceled` drops only the canceled members of a multi-error: the
+components that failed for another reason during the same shutdown are kept
+and returned, and nil comes back only when every member was a cancellation.
+`IsCanceled` answers a different question - whether any cancellation is in
+the error at all - so do not use it to decide whether to log.
+
 ## Group returns every error, not the first
 
 ```go

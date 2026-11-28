@@ -216,6 +216,16 @@ should move to `log.origin.stack_trace`.**
 
 ### Fixed
 
+**`errs2.IgnoreCanceled` no longer hides failures that sit next to a
+cancellation.** It returned nil whenever `errors.Is(err, context.Canceled)`,
+which is true for a multi-error if any one member is canceled, so
+`errs.Combine(context.Canceled, dbErr)` came back as nil and the database
+failure was never logged. It now drops only the canceled members of an
+`errs.Combine` (v1 or v2) or `errors.Join` group, nested groups included, and
+returns nil only when nothing but cancellation is left. A mixed group wrapped
+in another error (`fmt.Errorf("...: %w", group)`) is returned whole, because the
+wrapper cannot be rebuilt around fewer members. `IsCanceled` is unchanged.
+
 **Histogram bucket bounds that are whole tens are no longer truncated.**
 `formatFloat` trimmed trailing zeros from every bound, so a bucket of `10`
 or `100` was served as `le="1"`; bounds are now printed exactly.
