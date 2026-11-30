@@ -118,7 +118,7 @@ func TestThumbprintMatchesTheRFCVectors(t *testing.T) {
 func TestAlgorithmFor(t *testing.T) {
 	t.Parallel()
 
-	small, err := rsa.GenerateKey(randReader, 1024)
+	small, err := rsa.GenerateKey(randReader, 2048)
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
@@ -127,10 +127,10 @@ func TestAlgorithmFor(t *testing.T) {
 		want    jwt.Algorithm
 		wantErr string
 	}{
-		{name: "RSA 2048", pub: &rsaKey(t).PublicKey, want: jwt.RS256},
+		{name: "RSA 3072", pub: &rsaKey(t).PublicKey, want: jwt.RS256},
 		{name: "Ed25519", pub: edKey(t).Public(), want: jwt.EdDSA},
 		{name: "ECDSA", pub: &ecKey(t).PublicKey, wantErr: "*ecdsa.PublicKey"},
-		{name: "RSA 1024", pub: &small.PublicKey, wantErr: "1024 bits"},
+		{name: "RSA 2048", pub: &small.PublicKey, wantErr: "2048 bits"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := jwt.AlgorithmFor(tc.pub)
@@ -257,7 +257,7 @@ func TestLoadKeyRingEveryEncoding(t *testing.T) {
 func TestLoadKeyRingErrorsNameTheFile(t *testing.T) {
 	t.Parallel()
 
-	small, err := rsa.GenerateKey(randReader, 1024)
+	small, err := rsa.GenerateKey(randReader, 2048)
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
@@ -336,11 +336,11 @@ func TestLoadKeyRingErrorsNameTheFile(t *testing.T) {
 			wantErr: "unsupported",
 		},
 		{
-			name: "RSA under 2048 bits",
+			name: "RSA under 3072 bits",
 			setup: func(t *testing.T, dir string) (string, string, string) {
 				return dir, "a", writePEM(t, dir, "a.pem", "RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(small), 0o600)
 			},
-			wantErr: "1024 bits",
+			wantErr: "2048 bits",
 		},
 		{
 			name: "a name holding two different keys",

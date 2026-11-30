@@ -31,9 +31,9 @@ const (
 	KeyTypeRSA KeyType = "rsa"
 )
 
-// defaultRSABits is the RSA size GenerateKey uses when none is given. 3072
-// bits is the NIST SP 800-57 size for security past 2030; 2048 is the floor.
-const defaultRSABits = 3072
+// defaultRSABits is the RSA size GenerateKey uses when none is given: the
+// floor, [minRSABits], since a larger key costs signing time for no need.
+const defaultRSABits = minRSABits
 
 // keyName is what a key file may be called: short, and safe to use as a path
 // component on every file system a service runs on.
@@ -42,7 +42,7 @@ var keyName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 // GenerateKey returns a new private key for a key ring.
 //
 // kind "" means Ed25519. For RSA, rsaBits 0 means 3072, and anything under
-// 2048 is refused rather than generated, since [LoadKeyRing] would refuse to
+// 3072 is refused rather than generated, since [LoadKeyRing] would refuse to
 // load it anyway.
 func GenerateKey(kind KeyType, rsaBits int) (crypto.Signer, error) {
 	switch kind {
