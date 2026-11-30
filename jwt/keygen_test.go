@@ -29,7 +29,7 @@ func TestGenerateWriteLoad(t *testing.T) {
 	}{
 		{"", 0, jwt.EdDSA},
 		{jwt.KeyTypeEd25519, 0, jwt.EdDSA},
-		{jwt.KeyTypeRSA, 2048, jwt.RS256},
+		{jwt.KeyTypeRSA, 3072, jwt.RS256},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			key, err := jwt.GenerateKey(tc.kind, tc.bits)
@@ -96,9 +96,9 @@ func TestGenerateKeyDefaultRSASize(t *testing.T) {
 func TestGenerateKeyRefuses(t *testing.T) {
 	t.Parallel()
 
-	_, err := jwt.GenerateKey(jwt.KeyTypeRSA, 1024)
+	_, err := jwt.GenerateKey(jwt.KeyTypeRSA, 2048)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "1024")
+	require.Contains(t, err.Error(), "2048")
 
 	_, err = jwt.GenerateKey("ecdsa", 0)
 	require.Error(t, err)
@@ -177,7 +177,7 @@ func TestWriteKeyRefusesBadNames(t *testing.T) {
 func TestWriteKeyRefusesUnusableKeys(t *testing.T) {
 	t.Parallel()
 
-	small, err := rsa.GenerateKey(randReader, 1024)
+	small, err := rsa.GenerateKey(randReader, 2048)
 	require.NoError(t, err)
 
 	dir := t.TempDir()

@@ -171,7 +171,7 @@ The directory is flat:
 | `.*` | ignored, which covers the `..data` symlinks of a Kubernetes secret mount. |
 | anything else | ignored, and listed in `Skipped()` so a key saved as `new.key` by mistake is not silently missing. |
 
-Keys are Ed25519 (`EdDSA`) or RSA of at least 2048 bits (`RS256`); anything
+Keys are Ed25519 (`EdDSA`) or RSA of at least 3072 bits (`RS256`); anything
 else fails the load, naming the file. So does a missing directory, an empty
 one, an active name with no `<name>.pem`, and a `<name>.pem` and
 `<name>.pub.pem` that hold different keys.

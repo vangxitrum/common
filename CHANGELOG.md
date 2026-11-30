@@ -162,6 +162,13 @@ over FTP to the team file server, where they are served at
 
 ### Changed
 
+**Breaking: `jwt` refuses RSA keys under 3072 bits** (it took 2048).
+`LoadKeyRing`, `AlgorithmFor`, `GenerateKey` and `aiozkey jwt keygen` all
+apply the new floor, so a service whose key ring holds a 2048-bit RSA key,
+private or public, fails to load it after upgrading. Replace such a key with a
+new 3072-bit or Ed25519 one and let its tokens expire before upgrading. NIST
+SP 800-57 retires 2048-bit RSA after 2030, and a key ring outlives a release.
+
 **Breaking: the debug server's `/metrics` is the monitor's scrape, and
 `stats/telemetry` is gone.** Services are no longer pushed from: the
 remote_write receiver and its hostname were removed, so the push client only

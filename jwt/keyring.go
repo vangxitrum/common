@@ -20,10 +20,11 @@ import (
 
 // minRSABits is the smallest RSA modulus this package loads or generates.
 //
-// RFC 7518 section 3.3 requires 2048 bits for RS256, and a 1024-bit modulus is
-// within reach of a well-funded attacker. A key ring is a long-lived thing, so
-// the floor is applied at load time rather than left to whoever made the file.
-const minRSABits = 2048
+// RFC 7518 section 3.3 allows 2048 bits for RS256, but NIST SP 800-57 retires
+// 2048-bit RSA after 2030, and a key ring outlives the release that made it.
+// 3072 bits is the size NIST accepts past 2030. The floor is applied at load
+// time rather than left to whoever made the file.
+const minRSABits = 3072
 
 // Suffixes of the two kinds of file a key ring directory holds.
 const (
@@ -345,7 +346,7 @@ func (k *KeyRing) DeriveSecret(info string) []byte {
 }
 
 // AlgorithmFor returns the algorithm a key ring uses for pub: RS256 for an
-// RSA key of at least 2048 bits, EdDSA for an Ed25519 key.
+// RSA key of at least 3072 bits, EdDSA for an Ed25519 key.
 //
 // RS256 rather than PS256 because RS256 is the one every JWT library and
 // every OAuth 2.0 resource server supports; RFC 9068 section 4 makes it the

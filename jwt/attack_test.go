@@ -21,7 +21,7 @@ import (
 
 func rsaKey(t *testing.T) *rsa.PrivateKey {
 	t.Helper()
-	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	k, err := rsa.GenerateKey(rand.Reader, 3072)
 	require.NoError(t, err)
 	return k
 }
