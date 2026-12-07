@@ -41,7 +41,6 @@ package redis
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"log/slog"
 	"net/url"
@@ -49,6 +48,8 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/spacemonkeygo/monkit/v3"
+
+	"gitlab.internal/tuan.quang.tran/aioz-common/tlsconfig"
 )
 
 // Config describes one redis connection pool.
@@ -77,8 +78,11 @@ type Config struct {
 	WriteTimeout time.Duration `help:"socket write timeout; -1 disables" default:"3s"`
 	PoolTimeout  time.Duration `help:"how long a caller waits for a free connection; 0 uses ReadTimeout+1s" default:"0"`
 
-	TLS           bool `help:"connect with TLS" default:"false"`
-	TLSSkipVerify bool `help:"do not verify the server certificate; test use only" default:"false" hidden:"true"`
+	// TLS is TLS 1.3 only (tlsconfig.Internal): redis is a server we run, so
+	// there is no third party to stay compatible with.
+	TLS           bool   `help:"connect with TLS; TLS 1.3 only" default:"false"`
+	TLSCAFile     string `help:"PEM CA bundle the server certificate must chain to; empty uses the system roots" default:""`
+	TLSSkipVerify bool   `help:"do not verify the server certificate; test use only" default:"false" hidden:"true"`
 
 	RequireOnStart bool          `help:"refuse to start if the server cannot be reached" default:"true"`
 	HealthTimeout  time.Duration `help:"bound on the startup ping and on Health" default:"3s"`
@@ -135,14 +139,28 @@ func (config Config) Options() (*goredis.Options, error) {
 	opts.WriteTimeout = config.WriteTimeout
 	opts.PoolTimeout = config.PoolTimeout
 
-	if config.TLS && opts.TLSConfig == nil {
-		opts.TLSConfig = &tls.Config{
-			MinVersion: tls.VersionTLS12,
-			ServerName: hostOf(opts.Addr),
+	// A rediss:// URL has already set a TLSConfig; it is rebuilt here too, so
+	// the URL cannot bring TLS 1.2 back. What the URL decided - the server
+	// name, skip_verify - is kept.
+	if config.TLS || opts.TLSConfig != nil {
+		serverName := hostOf(opts.Addr)
+		skipVerify := config.TLSSkipVerify
+		if parsed := opts.TLSConfig; parsed != nil {
+			if parsed.ServerName != "" {
+				serverName = parsed.ServerName
+			}
+			skipVerify = skipVerify || parsed.InsecureSkipVerify
 		}
-	}
-	if config.TLSSkipVerify && opts.TLSConfig != nil {
-		opts.TLSConfig.InsecureSkipVerify = true
+
+		tlsConfig, err := tlsconfig.Client(tlsconfig.Internal, tlsconfig.ClientConfig{
+			CAFile:     config.TLSCAFile,
+			ServerName: serverName,
+			SkipVerify: skipVerify,
+		})
+		if err != nil {
+			return nil, Error.Wrap(err)
+		}
+		opts.TLSConfig = tlsConfig
 	}
 
 	return opts, nil

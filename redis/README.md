@@ -109,8 +109,9 @@ type Config struct {
     WriteTimeout time.Duration // -1 disables
     PoolTimeout  time.Duration // 0 uses ReadTimeout+1s
 
-    TLS           bool
-    TLSSkipVerify bool // test use only
+    TLS           bool   // TLS 1.3 only
+    TLSCAFile     string // CA bundle for the server certificate; empty uses the system roots
+    TLSSkipVerify bool   // test use only
 
     RequireOnStart bool          // refuse to start if unreachable
     HealthTimeout  time.Duration // bounds the startup ping and Health

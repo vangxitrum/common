@@ -1,6 +1,7 @@
 package redis_test
 
 import (
+	"crypto/tls"
 	"testing"
 	"time"
 
@@ -147,6 +148,8 @@ func TestOptionsTLS(t *testing.T) {
 			require.NotNil(t, opts.TLSConfig)
 			require.Equal(t, tc.wantSkip, opts.TLSConfig.InsecureSkipVerify)
 			require.Equal(t, tc.wantServer, opts.TLSConfig.ServerName)
+			// A rediss:// URL included: it cannot bring TLS 1.2 back.
+			require.Equal(t, uint16(tls.VersionTLS13), opts.TLSConfig.MinVersion)
 		})
 	}
 }
