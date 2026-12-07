@@ -72,7 +72,7 @@ type Config struct {
 	// An h2 connection broken without a TCP reset stays in the pool looking
 	// healthy, and every request on it hangs until its deadline. Pings
 	// retire it instead. Go leaves this off by default.
-	H2HealthCheckInterval time.Duration `help:"ping an idle http/2 connection after this long; 0 uses 15s"     default:"15s"`
+	H2HealthCheckInterval time.Duration `help:"ping an idle http/2 connection after this long; 0 uses 15s"    default:"15s"`
 	H2PingTimeout         time.Duration `help:"close an http/2 connection when a health ping goes unanswered" default:"5s"`
 
 	TLSMinVersion string `help:"minimum tls version, 1.2 or 1.3"                     default:"1.2"`
@@ -84,7 +84,7 @@ type Config struct {
 	MaxResponseSize memory.Size `help:"cap on a response body read through this client; 0 disables the cap" default:"32MiB"`
 
 	PrivateNetworks string   `help:"connections to loopback, private, link-local and other internal addresses: allow or block; empty lets the constructor choose - New allows, NewOneShot blocks" default:""`
-	AllowedNetworks []string `help:"address prefixes exempt from blocking, such as 10.20.0.0/16"                                                                                              default:""`
+	AllowedNetworks []string `help:"address prefixes exempt from blocking, such as 10.20.0.0/16"                                                                                                  default:""`
 
 	UserAgent string `help:"user-agent header; empty derives one from the binary name and the build stamp" default:""`
 
@@ -199,6 +199,10 @@ func NewWith(
 	if config.Metrics {
 		chain = m.transport(chain)
 	}
+
+	// Always on, metrics or not: the warning is the point, the counter rides
+	// along when metrics are on.
+	chain = newTLSWatch(log, name, nameTag, config.Metrics).transport(chain)
 
 	chain = requestIDTransport(chain)
 	chain = userAgentTransport(config.userAgent(), chain)
