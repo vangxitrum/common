@@ -2,7 +2,7 @@
 
 Makes the keys and secrets aioz-common's packages load, so what it writes is exactly what they read back.
 
-It is a thin shell over the library: everything that decides what a key looks like lives in [`jwt`](../../jwt/README.md) and is tested there.
+It is a thin shell over the library: everything that decides what a key looks like lives in [`jwt`](../../jwt/README.md) and [`tlsconfig/certgen`](../../tlsconfig/certgen/certgen.go), and is tested there.
 A hand-rolled `openssl` recipe drifts from what `jwt.LoadKeyRing` expects, and a service finds out only when it fails to start.
 
 ## Install
@@ -41,8 +41,8 @@ The name is what you pass to `LoadKeyRing` as the active key.
 | `--dir` | required | Directory for the private key, created with mode 0700. |
 | `--name` | required | Key name, for example `2026-10`. |
 | `--public-dir` | `--dir` | Directory for the public key; a separate one is a verify-only key ring. |
-| `--type` | `ed25519` | `ed25519`, or `rsa` for verifiers without EdDSA support. |
-| `--rsa-bits` | `3072` | RSA size; under 2048 is refused. |
+| `--type` | `ed25519` | `ed25519`; `rsa` for verifiers without EdDSA support; or the post-quantum `ml-dsa-65` (tokens about 4.6 KB) or `ml-dsa-44` (about 3.4 KB). ML-DSA needs aiozkey built with Go 1.27, and every verifier of the tokens must support it. |
+| `--rsa-bits` | `3072` | RSA size; under 3072 is refused. |
 
 An existing file is never overwritten, because it may be the only copy of a key whose tokens are still in flight; pick a new name.
 If the public key cannot be written, the private key this run just created is removed again, so a run leaves both files or neither.
@@ -62,6 +62,62 @@ The secret is never a flag value, so it never lands in shell history.
 | --- | --- | --- |
 | `--alg` | `HS256` | `HS256`, `HS384` or `HS512`. |
 | `--encoding` | `base64` | `base64` (standard, padded) or `hex`. The service must decode with the same one. |
+
+## tls
+
+Certificates for [`tlsconfig`](../../tlsconfig/README.md): an internal CA, server certificates, and client certificates for mutual TLS.
+For development, tests and small deployments; production certificates come from cert-manager or Vault in the same layout, so a service does not care which one issued its files.
+
+```bash
+aiozkey tls ca      --dir ./tls                                  # ./tls/ca.pem, ./tls/ca.key.pem
+aiozkey tls service --ca ./tls/ca.pem --dir ./tls --name invoice --dns invoice.internal --ip 10.0.0.7
+aiozkey tls service --ca ./tls/ca.pem --dir ./tls --name billing --dns billing.internal
+aiozkey tls inspect ./tls/billing.pem
+```
+
+Each service gets **one** certificate, from `service`: it serves under the names other services dial and calls as `spiffe://aioz/<name>`, so the same `<name>.pem` and `<name>.key.pem` go into the service's gRPC server and its gRPC clients.
+Every server trusts the root, `ca.pem`, so adding a service never changes another service's config.
+
+With an intermediate, the root key signs once and goes back into the vault:
+
+```bash
+aiozkey tls intermediate --ca ./tls/ca.pem --dir ./tls --name services-ca
+aiozkey tls service --ca ./tls/services-ca.pem --dir ./tls --name invoice --dns invoice.internal
+```
+
+```
+cert file: tls/billing.pem
+key file:  tls/billing.key.pem
+subject:   CN=billing
+issuer:    CN=ca
+serial:    5f0c...
+key:       ECDSA P-256
+ca:        false
+valid:     2026-12-07T09:55:00Z to 2027-03-07T10:00:00Z
+uri:       spiffe://aioz/billing
+identity:  billing
+```
+
+Every certificate is `<name>.pem` (mode 0644) and its PKCS#8 key `<name>.key.pem` (mode 0600), in a directory created with mode 0700.
+An existing file is never overwritten, and a run that fails leaves neither file behind.
+
+- **ca** makes a self-signed root CA, valid 5 years by default. It signs service certificates, or one level of intermediate CA (path length one). Its key must stay on the machine that issues certificates; services need only `ca.pem`.
+- **intermediate** issues an intermediate CA from the root, valid 1 year by default and never past the root. It signs service certificates only (path length zero). Pass it as `--ca` to `service`, `server` and `client`: what it issues is written with the intermediate after the certificate, so `<name>.pem` carries the chain and services keep trusting only the root's `ca.pem`. A root made by an earlier aiozkey (path length zero) cannot sign one.
+- **service** is the usual one. `--name` is the identity, carried as the URI SAN `spiffe://aioz/<name>`: what `tlsconfig.Identity` reads and a gRPC server's `allowed-clients` lists, so it must be a DNS label (lowercase letters, digits and `-`). It needs at least one `--dns` or `--ip` (repeatable, or comma-separated): the names other services dial.
+- **server** and **client** issue a server-only or client-only certificate, for a process that only serves (a third-party caller with its own identity) or only calls (a worker with no port).
+- **inspect** prints every certificate in a PEM file: subject, SANs, validity, key type, and the client identity if there is one.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--dir` | required | Directory to write to. |
+| `--name` | `ca` for `ca`, required otherwise | File name without extension; for `service` and `client`, the service name. |
+| `--ca` | required for `intermediate`, `service`, `server`, `client` | The issuing CA certificate: the root, or an intermediate. |
+| `--ca-key` | `--ca` with `.pem` replaced by `.key.pem` | The CA private key. |
+| `--type` | `ecdsa` | `ecdsa` (P-256) or `rsa` (3072 bits). |
+| `--validity` | `43800h` (CA), `8760h` (intermediate), `2160h` (others) | How long the certificate is valid. A certificate may not outlive its CA. |
+
+The certificates are classical (ECDSA or RSA) on purpose.
+A post-quantum signature only matters once a quantum computer exists, and TLS stacks do not accept ML-DSA certificates yet; the key exchange, which protects traffic recorded today, is already post-quantum through `tlsconfig`.
 
 ## version
 
