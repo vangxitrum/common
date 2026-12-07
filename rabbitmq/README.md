@@ -88,7 +88,7 @@ match the existing declaration.
 
 A nack is the broker rejecting the message. Publishing it again produces the
 same rejection, so `Publish` returns an error naming the delivery tag rather
-than retrying. A channel failure *is* retried, up to `Retries`, because a new
+than retrying. A channel failure _is_ retried, up to `Retries`, because a new
 channel is a different situation.
 
 ## A channel does not outlive its connection
@@ -118,7 +118,7 @@ package keeps its own:
   memory is a durability decision - they are gone if the process dies - and
   that belongs to the service making it, in a goroutine of its own.
 - Application-level retry with attempt counting and a diagnostic DLQ entry
-  recording the attempts and the error. The *broker's* dead-letter path is
+  recording the attempts and the error. The _broker's_ dead-letter path is
   here; a second, application-level one is not.
 - The `event_id` correlation header contract between two specific services.
   `Message.Headers` and `Message.MessageID` carry it; the package does not
@@ -142,8 +142,9 @@ type Config struct {
     Username string
     Password string
 
-    TLS           bool
-    TLSSkipVerify bool // test use only
+    TLS           bool   // TLS 1.3 only
+    TLSCAFile     string // CA bundle for the server certificate; empty uses the system roots
+    TLSSkipVerify bool   // test use only
 
     DialTimeout time.Duration
     Heartbeat   time.Duration
