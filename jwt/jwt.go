@@ -76,9 +76,23 @@ const (
 	ES384 Algorithm = "ES384"
 	ES512 Algorithm = "ES512"
 
-	// EdDSA over Ed25519. The best default for a new asymmetric deployment:
-	// small keys, fast, and no parameter choices to get wrong.
+	// EdDSA over Ed25519. Small keys, fast, and no parameter choices to get
+	// wrong - but, like every algorithm above it except HMAC, breakable by a
+	// large quantum computer.
 	EdDSA Algorithm = "EdDSA"
+
+	// ML-DSA (FIPS 204), the post-quantum signature, under the names the
+	// IETF JOSE draft (draft-ietf-cose-dilithium) gives it. ML-DSA-65 is the
+	// default for a new key ring; ML-DSA-44 is the one to pick when token
+	// size matters more than margin. A token is large either way: ML-DSA-44
+	// signatures are 2,420 bytes and ML-DSA-65 3,309, so a small access token
+	// is about 3.4 KB or 4.6 KB, against a 4 KB browser cookie.
+	//
+	// They need Go 1.27, whose standard library has crypto/mldsa. Built with
+	// Go 1.26, constructing a signer or verifier for them fails.
+	MLDSA44 Algorithm = "ML-DSA-44"
+	MLDSA65 Algorithm = "ML-DSA-65"
+	MLDSA87 Algorithm = "ML-DSA-87"
 )
 
 // TypeAccessToken is the "typ" header of an OAuth 2.0 access token in the JWT
@@ -137,6 +151,10 @@ var algorithms = map[Algorithm]struct {
 	ES512: {keyType: "ECDSA"},
 
 	EdDSA: {keyType: "Ed25519"},
+
+	MLDSA44: {keyType: "ML-DSA-44"},
+	MLDSA65: {keyType: "ML-DSA-65"},
+	MLDSA87: {keyType: "ML-DSA-87"},
 }
 
 // checkKeyType reports whether key is the kind of key alg needs.
@@ -146,6 +164,9 @@ var algorithms = map[Algorithm]struct {
 // error on a live request. Catching it in the constructor turns it into a
 // startup failure instead.
 func checkKeyType(alg Algorithm, key crypto.PublicKey) error {
+	if isMLDSA(alg) && !mldsaSupported {
+		return errMLDSAUnsupported
+	}
 	want := algorithms[alg].keyType
 
 	var got string
@@ -157,7 +178,10 @@ func checkKeyType(alg Algorithm, key crypto.PublicKey) error {
 	case ed25519.PublicKey, ed25519.PrivateKey:
 		got = "Ed25519"
 	default:
-		return Error.Errorf("%s needs an %s key, got %T", alg, want, key)
+		var ok bool
+		if got, ok = mldsaKeyType(key); !ok {
+			return Error.Errorf("%s needs an %s key, got %T", alg, want, key)
+		}
 	}
 
 	if got != want {
