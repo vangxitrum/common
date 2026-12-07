@@ -65,7 +65,7 @@ type Config struct {
 	// TLS is TLS 1.3 only (tlsconfig.Internal): the broker is a server we
 	// run, so there is no third party to stay compatible with.
 	TLS           bool   `help:"connect with TLS (amqps); TLS 1.3 only" default:"false"`
-	TLSCAFile     string `help:"PEM CA bundle the broker certificate must chain to; empty uses the system roots" default:""`
+	TLSCAFile     string `help:"PEM CA bundle the broker certificate must chain to; empty uses the system roots" default:"" flagname:"tls-ca-file"`
 	TLSSkipVerify bool   `help:"do not verify the broker certificate; test use only" default:"false" hidden:"true"`
 
 	DialTimeout time.Duration `help:"timeout for one connection attempt" default:"10s"`

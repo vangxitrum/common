@@ -192,6 +192,11 @@ func TestConfigBinds(t *testing.T) {
 
 	require.Empty(t, cfg.RabbitMQ.Password)
 	require.Empty(t, cfg.RabbitMQ.URL)
+
+	// The key is named explicitly: derived from the field name it would be
+	// tlsca-file, which is not what the changelog documents.
+	require.NotNil(t, flags.Lookup("rabbit-mq.tls-ca-file"))
+	require.Nil(t, flags.Lookup("rabbit-mq.tlsca-file"))
 }
 
 func TestConfigBindsWithDevDefaults(t *testing.T) {

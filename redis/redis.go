@@ -81,7 +81,7 @@ type Config struct {
 	// TLS is TLS 1.3 only (tlsconfig.Internal): redis is a server we run, so
 	// there is no third party to stay compatible with.
 	TLS           bool   `help:"connect with TLS; TLS 1.3 only" default:"false"`
-	TLSCAFile     string `help:"PEM CA bundle the server certificate must chain to; empty uses the system roots" default:""`
+	TLSCAFile     string `help:"PEM CA bundle the server certificate must chain to; empty uses the system roots" default:"" flagname:"tls-ca-file"`
 	TLSSkipVerify bool   `help:"do not verify the server certificate; test use only" default:"false" hidden:"true"`
 
 	RequireOnStart bool          `help:"refuse to start if the server cannot be reached" default:"true"`

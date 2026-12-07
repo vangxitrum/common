@@ -200,6 +200,11 @@ func TestConfigBinds(t *testing.T) {
 	// A secret must not arrive with a value, in a release build or a dev one.
 	require.Empty(t, cfg.Redis.Password)
 	require.Empty(t, cfg.Redis.URL)
+
+	// The key is named explicitly: derived from the field name it would be
+	// tlsca-file, which is not what the changelog documents.
+	require.NotNil(t, flags.Lookup("redis.tls-ca-file"))
+	require.Nil(t, flags.Lookup("redis.tlsca-file"))
 }
 
 // Open with metrics off must still produce a usable client, since the hook is
