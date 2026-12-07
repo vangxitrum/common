@@ -1,6 +1,7 @@
 package rabbitmq
 
 import (
+	"crypto/tls"
 	"testing"
 	"time"
 
@@ -129,6 +130,18 @@ func TestAMQPConfig(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, out.TLSClientConfig)
 		require.False(t, out.TLSClientConfig.InsecureSkipVerify)
+		require.Equal(t, uint16(tls.VersionTLS13), out.TLSClientConfig.MinVersion)
+	})
+
+	t.Run("a CA file that cannot be read fails the config", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := testConfig()
+		cfg.TLS = true
+		cfg.TLSCAFile = "/nonexistent/ca.pem"
+
+		_, err := cfg.amqp()
+		require.Error(t, err)
 	})
 
 	t.Run("skip verify is opt-in", func(t *testing.T) {

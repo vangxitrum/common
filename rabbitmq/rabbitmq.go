@@ -39,12 +39,13 @@
 package rabbitmq
 
 import (
-	"crypto/tls"
 	"errors"
 	"net/url"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+
+	"gitlab.internal/tuan.quang.tran/aioz-common/tlsconfig"
 )
 
 // Config describes one broker connection.
@@ -61,8 +62,11 @@ type Config struct {
 	Username string `help:"broker username" default:"guest"`
 	Password string `help:"broker password" secret:"optional" devDefault:"guest" releaseDefault:""`
 
-	TLS           bool `help:"connect with TLS (amqps)" default:"false"`
-	TLSSkipVerify bool `help:"do not verify the broker certificate; test use only" default:"false" hidden:"true"`
+	// TLS is TLS 1.3 only (tlsconfig.Internal): the broker is a server we
+	// run, so there is no third party to stay compatible with.
+	TLS           bool   `help:"connect with TLS (amqps); TLS 1.3 only" default:"false"`
+	TLSCAFile     string `help:"PEM CA bundle the broker certificate must chain to; empty uses the system roots" default:""`
+	TLSSkipVerify bool   `help:"do not verify the broker certificate; test use only" default:"false" hidden:"true"`
 
 	DialTimeout time.Duration `help:"timeout for one connection attempt" default:"10s"`
 	Heartbeat   time.Duration `help:"heartbeat interval; 0 uses the broker's" default:"10s"`
@@ -167,10 +171,14 @@ func (config Config) amqp() (amqp.Config, error) {
 	}
 
 	if config.TLS || isTLSURL(config.URL) {
-		out.TLSClientConfig = &tls.Config{
-			MinVersion:         tls.VersionTLS12,
-			InsecureSkipVerify: config.TLSSkipVerify, //nolint:gosec // operator opt-in, hidden flag, test use only
+		tlsConfig, err := tlsconfig.Client(tlsconfig.Internal, tlsconfig.ClientConfig{
+			CAFile:     config.TLSCAFile,
+			SkipVerify: config.TLSSkipVerify,
+		})
+		if err != nil {
+			return amqp.Config{}, Error.Wrap(err)
 		}
+		out.TLSClientConfig = tlsConfig
 	}
 
 	return out, nil

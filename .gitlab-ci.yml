@@ -12,8 +12,8 @@
 # credentials.
 
 include:
-  - project: tuan.quang.tran/aioz-ci-template
-    ref: v1.0.0
+  - project: aioz-cicd/aioz-ci-template
+    ref: v1.3.0
     file: profiles/library.yml
 
 variables:

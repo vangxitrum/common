@@ -22,6 +22,7 @@ go get gitlab.internal/tuan.quang.tran/aioz-common
 | [`aioz-common/version`](version/README.md) | `version` | The build stamp, read from the toolchain's embedded VCS info so no Makefile wiring is needed: a comparable `SemVer`, a derived dev version that sorts below every release, the dev/release defaults channel, and a `version_info` metrics series. |
 | [`aioz-common/jwt`](jwt/README.md) | `jwt` | Signed tokens for a verifier that cannot reach the issuer's database, with a shared secret or a key pair. The algorithm is pinned at construction and the header's `alg` is never trusted, so algorithm confusion and `none` are closed; an expiry is required; a `Ring` rotates keys without invalidating tokens in flight. |
 | [`aioz-common/secret`](secret/README.md) | `secret` | Bearer secrets that are never at rest in a replayable form: `Token` redacts itself in fmt, slog, JSON and SQL and refuses to be stored, `Hash` is what you keep. Prefixed API keys with an embedded lookup id, and recovery codes that fold what a person mistypes. |
+| [`aioz-common/tlsconfig`](tlsconfig/README.md) | `tlsconfig` | Every TLS config, built in one place so post-quantum key exchange stays on. `Internal` requires TLS 1.3, and with mutual TLS allows only the post-quantum hybrids; `Public` accepts TLS 1.2 with Go's defaults. Certificates are checked at startup and reloaded when they change. |
 | [`aioz-common/uuid`](uuid/README.md) | `uuid` | Identifiers anything can generate without coordinating - no database round trip, no collisions across machines. A `[16]byte`, so it is comparable and works as a map key; version 7, so ids sort by creation time. |
 | [`aioz-common/currency`](currency/README.md) | `currency` | Money as a whole number of tiny units, so it never touches a float. `USD` and `AIOZ` count base units at 18 decimals and cannot be added to each other, because the currency is part of the type; `Decimal` is the rate they are computed from. |
 | [`aioz-common/cycle`](cycle/README.md) | `cycle` | Runs a function on an interval, with `Trigger`/`TriggerWait` so a background chore is testable without sleeping. |
@@ -35,6 +36,8 @@ go get gitlab.internal/tuan.quang.tran/aioz-common
 | [`aioz-common/rabbitmq`](rabbitmq/README.md) | `rabbitmq` | The AMQP client: a supervised connection with exponential backoff, a topology re-declared on every reconnect, a publisher with per-publish confirms, and a consumer with a bounded worker pool, a dead-letter policy and a graceful drain. |
 | [`aioz-common/postgres`](postgres/README.md) | `postgres` | A configured, observable pgx pool: it pings at startup because `pgxpool.New` returns a pool that has not connected to anything, sends session settings once per connection rather than per query, measures how long callers wait for a connection, and embeds `*pgxpool.Pool` so no query method is wrapped. |
 | [`aioz-common/httpclient`](httpclient/README.md) | `httpclient` | The outbound `*http.Client` with the timeouts, connection pool, redirect policy and metrics `http.DefaultClient` has none of. Pure `net/http`: no server, no router, no framework. Retry is opt-in per call site. |
+| [`aioz-common/grpcapi`](grpcapi/README.md) | `grpcapi` | A configured gRPC server: TLS or mutual TLS through `tlsconfig` (`tls.mode` off, tls or mtls; off refused in production), callers allowed by the service name in their certificate, the request-id, metrics, logging, recovery and `apierr` interceptors, health with an optional plaintext probe port, keepalive and reflection. |
+| [`aioz-common/grpcclient`](grpcclient/README.md) | `grpcclient` | A configured gRPC client connection: TLS or mutual TLS through `tlsconfig`, a default call deadline, request-id propagation, keepalive that `grpcapi` accepts, and metrics. |
 | [`aioz-common/depin`](depin/README.md) | `depin` | Files stored and fetched through the depin network, behind a provider-neutral `Storage`. The go-sdk is wrapped rather than used directly: its identifiers live in an internal package no other module may import, it logs through zap, and it reports every failure as a formatted string. So ids cross as `uuid.UUID`, its logs are bridged into the caller's `slog.Logger`, and a failure says whether trying again could help. Needs a `replace` directive; see its README. |
 | [`aioz-common/slack`](slack/README.md) | `slack` | Messages posted to Slack through a provider-neutral `Notifier`. The Web API answers 200 with `{"ok": false}` for most failures, so the body decides and the status only settles the answers that carry no body. A closed set of error codes says whether trying again could help, a `Retry-After` is honored up to a bound, and the bot token is a `secret.Token`. |
 | [`aioz-common/s3client`](s3client/README.md) | `s3client` | Objects stored in an S3-compatible bucket, ours included. Our own service rejects the flexible checksums aws-sdk-go-v2 now sends by default, so the workarounds are the package: checksums only where required, on the client *and* on the uploader, which does not inherit the client's setting; path style forced; and `DeleteObjects` signed with a `Content-MD5` from a middleware swapped in before SigV4 rather than added after. The uploader is built once, a missing object is a code rather than a false, and a body comes back as an `io.ReadCloser`. |
@@ -60,7 +63,7 @@ One command ships alongside the packages:
 
 | Command | What it does |
 | --- | --- |
-| [`tools/aiozkey`](tools/aiozkey/README.md) | Makes the keys and secrets the packages load: a jwt key pair laid out for `jwt.LoadKeyRing`, an HMAC secret as long as `jwt.NewHMACSigner` requires. A module of its own, installed with `go install gitlab.internal/tuan.quang.tran/aioz-common/tools/aiozkey@latest`. |
+| [`tools/aiozkey`](tools/aiozkey/README.md) | Makes the keys, secrets and certificates the packages load: a jwt key pair laid out for `jwt.LoadKeyRing`, an HMAC secret as long as `jwt.NewHMACSigner` requires, and a CA, server and mutual-TLS client certificates for `tlsconfig`. A module of its own, installed with `go install gitlab.internal/tuan.quang.tran/aioz-common/tools/aiozkey@latest`. |
 
 Each component keeps its own README with the full API reference and examples -
 follow the links above. [`docs/ADOPTING.md`](docs/ADOPTING.md) covers what a
@@ -81,6 +84,8 @@ aioz-common/
 ├── depin/            # depin network storage client
 │   └── depintest/    # a recording Storage for tests
 ├── errs2/            # cancellation, and error groups
+├── grpcapi/          # configured gRPC server, TLS and mTLS
+├── grpcclient/       # configured gRPC client connection
 ├── httpclient/       # the outbound HTTP client
 ├── leak/             # resource-leak tracking
 ├── lifecycle/        # component start/stop
@@ -103,6 +108,7 @@ aioz-common/
 │   └── slacktest/    # a recording Notifier for tests
 ├── slices2/          # Map and its fallible forms
 ├── time2/            # testable clocks and timers
+├── tlsconfig/        # shared TLS policy, post-quantum key exchange
 ├── tools/            # commands, each a module of its own
 │   └── aiozkey/      # key and secret generator
 ├── uuid/             # identifiers

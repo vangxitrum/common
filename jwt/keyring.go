@@ -346,7 +346,8 @@ func (k *KeyRing) DeriveSecret(info string) []byte {
 }
 
 // AlgorithmFor returns the algorithm a key ring uses for pub: RS256 for an
-// RSA key of at least 3072 bits, EdDSA for an Ed25519 key.
+// RSA key of at least 3072 bits, EdDSA for an Ed25519 key, and ML-DSA-44, -65
+// or -87 for an ML-DSA key of that parameter set (Go 1.27 or later).
 //
 // RS256 rather than PS256 because RS256 is the one every JWT library and
 // every OAuth 2.0 resource server supports; RFC 9068 section 4 makes it the
@@ -367,8 +368,11 @@ func AlgorithmFor(pub crypto.PublicKey) (Algorithm, error) {
 	case ed25519.PublicKey:
 		return EdDSA, nil
 	default:
+		if alg, ok := mldsaAlgorithmFor(pub); ok {
+			return alg, nil
+		}
 		return "", Error.Errorf(
-			"unsupported key type %T; use RSA or Ed25519",
+			"unsupported key type %T; use RSA, Ed25519 or ML-DSA",
 			pub,
 		)
 	}
@@ -380,7 +384,9 @@ func AlgorithmFor(pub crypto.PublicKey) (Algorithm, error) {
 // It is what a key ring uses as the kid. Deriving the kid from the key rather
 // than choosing it means two different keys cannot share one, the same key
 // has the same kid on every replica with no coordination, and a JWKS consumer
-// can recompute it. RSA and Ed25519 keys are supported.
+// can recompute it. RSA, Ed25519 and ML-DSA keys are supported; an ML-DSA
+// key is the AKP JWK of the JOSE draft, whose required members are alg, kty
+// and pub.
 func Thumbprint(pub crypto.PublicKey) (string, error) {
 	var jwk any
 	switch key := pub.(type) {
@@ -410,7 +416,10 @@ func Thumbprint(pub crypto.PublicKey) (string, error) {
 	case *ecdsa.PublicKey:
 		return "", Error.Errorf("thumbprint of an ECDSA key is unsupported")
 	default:
-		return "", Error.Errorf("thumbprint of %T is unsupported", pub)
+		var ok bool
+		if jwk, ok = mldsaJWK(pub); !ok {
+			return "", Error.Errorf("thumbprint of %T is unsupported", pub)
+		}
 	}
 
 	canonical, err := json.Marshal(jwk)
@@ -423,7 +432,7 @@ func Thumbprint(pub crypto.PublicKey) (string, error) {
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
-// ParsePrivateKeyPEM parses an RSA or Ed25519 private key from PEM, either
+// ParsePrivateKeyPEM parses an RSA, Ed25519 or ML-DSA private key from PEM, either
 // PKCS#8 ("PRIVATE KEY") or, for RSA, PKCS#1 ("RSA PRIVATE KEY").
 //
 // PKCS#1 is accepted because it is what "openssl genrsa" wrote for years and
@@ -458,8 +467,11 @@ func ParsePrivateKeyPEM(b []byte) (crypto.Signer, error) {
 	case ed25519.PrivateKey:
 		return key, nil
 	default:
+		if signer, ok := mldsaSigner(parsed); ok {
+			return signer, nil
+		}
 		return nil, Error.Errorf(
-			"unsupported private key type %T; use RSA or Ed25519",
+			"unsupported private key type %T; use RSA, Ed25519 or ML-DSA",
 			parsed,
 		)
 	}

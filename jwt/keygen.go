@@ -7,13 +7,12 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"gitlab.internal/tuan.quang.tran/aioz-common/internal/keyfile"
 	"gitlab.internal/tuan.quang.tran/aioz-common/random"
 )
 
@@ -29,6 +28,15 @@ const (
 	// KeyTypeRSA is for verifiers that do not support EdDSA. Most OAuth 2.0
 	// resource servers and JWT libraries support RS256; not all support EdDSA.
 	KeyTypeRSA KeyType = "rsa"
+
+	// KeyTypeMLDSA65 and KeyTypeMLDSA44 are post-quantum (FIPS 204) and need
+	// Go 1.27. Few JWT libraries outside this one verify them yet, so every
+	// verifier of the tokens has to be moved with the signer. ML-DSA-65 is the
+	// one to choose unless its 4.6 KB tokens do not fit; ML-DSA-44 gives
+	// 3.4 KB. ML-DSA-87 is not offered: a token over 6 KB fits almost
+	// nowhere a bearer token travels.
+	KeyTypeMLDSA65 KeyType = "ml-dsa-65"
+	KeyTypeMLDSA44 KeyType = "ml-dsa-44"
 )
 
 // defaultRSABits is the RSA size GenerateKey uses when none is given: the
@@ -68,9 +76,13 @@ func GenerateKey(kind KeyType, rsaBits int) (crypto.Signer, error) {
 			return nil, Error.Wrap(err)
 		}
 		return priv, nil
+	case KeyTypeMLDSA65:
+		return generateMLDSA(MLDSA65)
+	case KeyTypeMLDSA44:
+		return generateMLDSA(MLDSA44)
 	default:
-		return nil, Error.Errorf("unknown key type %q; use %q or %q",
-			kind, KeyTypeEd25519, KeyTypeRSA)
+		return nil, Error.Errorf("unknown key type %q; use %q, %q, %q or %q",
+			kind, KeyTypeEd25519, KeyTypeRSA, KeyTypeMLDSA65, KeyTypeMLDSA44)
 	}
 }
 
@@ -204,44 +216,10 @@ func checkKeyName(name string) error {
 	return nil
 }
 
-// writeNewFile writes data to a file that must not already exist, and removes
-// it again if the write does not complete, so a failure never leaves a
-// truncated key that LoadKeyRing would later refuse to parse.
-func writeNewFile(dir, path string, data []byte, perm os.FileMode) (err error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return Error.Errorf("%s: %w", dir, err)
-	}
-
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
-	if errors.Is(err, fs.ErrExist) {
-		return Error.Errorf(
-			"%s already exists; refusing to overwrite a key",
-			path,
-		)
-	}
-	if err != nil {
-		return Error.Errorf("%s: %w", path, err)
-	}
-	defer func() {
-		if err != nil {
-			_ = f.Close()
-			_ = os.Remove(path)
-		}
-	}()
-
-	// The umask applies at create time; set the mode explicitly so the file is
-	// what the caller asked for whatever the process umask is.
-	if err := f.Chmod(perm); err != nil {
-		return Error.Errorf("%s: %w", path, err)
-	}
-	if _, err := f.Write(data); err != nil {
-		return Error.Errorf("%s: %w", path, err)
-	}
-	if err := f.Sync(); err != nil {
-		return Error.Errorf("%s: %w", path, err)
-	}
-	if err := f.Close(); err != nil {
-		return Error.Errorf("%s: %w", path, err)
+// writeNewFile is keyfile.WriteNew with the error tagged as this package's.
+func writeNewFile(dir, path string, data []byte, perm os.FileMode) error {
+	if err := keyfile.WriteNew(dir, path, data, perm); err != nil {
+		return Error.Wrap(err)
 	}
 	return nil
 }

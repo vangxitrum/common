@@ -74,8 +74,8 @@ otherwise. `New` is for a dependency named in configuration, which is usually
 internal, so it allows them unless told otherwise.
 
 ```yaml
-private-networks: block            # or allow; empty lets the constructor choose
-allowed-networks: [10.20.0.0/16]   # exempt these, block the rest
+private-networks: block # or allow; empty lets the constructor choose
+allowed-networks: [10.20.0.0/16] # exempt these, block the rest
 ```
 
 - The check is on the address being dialed, after DNS resolution, not on the
@@ -173,11 +173,11 @@ decode included. The caller's context ending is never retried, whatever
 `Wait` returns the sleep before the next attempt, given the zero-based index of
 the attempt that failed and what it produced. Three come with the package:
 
-| `Wait` | Sleeps |
-| --- | --- |
+| `Wait`                  | Sleeps                                                                 |
+| ----------------------- | ---------------------------------------------------------------------- |
 | `Exponential(min, max)` | a random time below a nominal wait that doubles from `min` up to `max` |
-| `Constant(d)` | `d`, every time |
-| `RetryAfter(fallback)` | the server's `Retry-After`, or what `fallback` says when it sent none |
+| `Constant(d)`           | `d`, every time                                                        |
+| `RetryAfter(fallback)`  | the server's `Retry-After`, or what `fallback` says when it sent none  |
 
 The default is `RetryAfter(Exponential(time.Second, 30*time.Second))`. The
 randomness in `Exponential` is the point: when a dependency restarts, every
@@ -246,6 +246,28 @@ response rather than erroring - a caller that wants the `Location` header wants
 the response, and making zero mean "fail" would leave no way to say "do not
 follow". And an `https` to `http` redirect is refused, because Go will follow
 one and everything the request carries then crosses the wire in clear text.
+
+## TLS 1.2 is accepted, and reported
+
+`TLSMinVersion` stays `1.2` by default: the client mostly calls third parties,
+and a remote that has not moved to TLS 1.3 is not ours to upgrade. Raising the
+minimum would turn that into a failed call.
+
+Below TLS 1.3 there is no post-quantum key exchange, so traffic recorded today
+could be decrypted by a quantum computer later. The client says so instead:
+the first response from a host over TLS 1.2 or older logs one warning per
+client, with `client`, `host`, `tls_version` and `group`. The set of hosts
+already warned about is capped at 1,024 and cleared when full, so a
+`NewOneShot` client cannot grow it without bound.
+
+The `http_tls` counter, tagged by `version` (`1.2`, `1.3`, ...) and `group`
+(`pq`, `classical`, `none`), counts every response over TLS. It shows which
+remotes already get a post-quantum key exchange, and which would break if the
+minimum were raised. Set `TLSMinVersion: "1.3"` per client once a remote is
+known to support it.
+
+The key exchange itself is Go's default, so a TLS 1.3 remote that supports it
+gets the hybrid `X25519MLKEM768`. See [`tlsconfig`](../tlsconfig/README.md).
 
 ## Metrics are tagged by client, never by URL
 

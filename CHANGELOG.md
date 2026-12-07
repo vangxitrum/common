@@ -4,6 +4,69 @@
 
 ### Added
 
+**`grpcapi` and `grpcclient`: a configured gRPC server and client, with TLS
+and mutual TLS.** `grpcapi` is aioz-template's `internal/app/rpc` transport
+moved here and given TLS: `tls.mode` is `off`, `tls` or `mtls` (no default in
+a release build, `off` in a dev build), `off` warns at startup and is refused
+when `WithInfo` says production, and `tls`/`mtls` come from
+`tlsconfig.Internal`, so mutual TLS allows only a post-quantum key exchange.
+With `mtls`, `tls.allowed-clients` names the services that may call, by the
+`spiffe://aioz/<name>` URI SAN of their certificate; the check runs in the
+handshake, so a caller that is not allowed reaches nothing. `CallerFrom(ctx)`
+returns the caller and every call's log line carries it. `health-address`
+adds a plaintext listener serving only health, for a Kubernetes gRPC probe,
+which cannot speak TLS. The request id is now stored where `httpclient` and
+`grpcclient` forward it, the error domain comes from `WithDomain` or
+`Info.Service` instead of being fixed, and `keep-alive-min-time` (1m) is set
+so a client's pings are accepted. `New` takes the modules as a slice, followed
+by options. `grpcclient.New` builds the matching connection: the same
+`tls.mode`, a `call-timeout` (30s) for a call with no deadline, `x-request-id`
+propagation, 5-minute keepalive and `grpc_client_calls` /
+`grpc_client_call_duration` metrics.
+
+**`jwt`: post-quantum ML-DSA (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`).** FIPS
+204 signatures under the IETF JOSE draft's names, through `NewKeySigner`,
+`NewKeyVerifier`, `LoadKeyRing`, `AlgorithmFor` and `Thumbprint` (the draft's
+`AKP` JWK). `GenerateKey` offers `KeyTypeMLDSA65` and `KeyTypeMLDSA44`, and
+`aiozkey jwt keygen --type ml-dsa-65|ml-dsa-44` writes them. They use the
+standard library's `crypto/mldsa` and so need Go 1.27; the module still builds
+with Go 1.26, where they fail at construction with an error saying so. Tokens
+are large (about 3.4 KB for ML-DSA-44 and 4.6 KB for ML-DSA-65), and few other
+JWT libraries verify them yet; the README's "Post-quantum" section lists what
+to check before switching.
+
+**`tlsconfig/certgen` and `aiozkey tls`: certificates for `tlsconfig`.**
+`certgen.NewCA` makes a self-signed root with path length one: it signs
+service certificates, or one level of intermediate CA (`CA.IssueIntermediate`,
+path length zero, 1 year by default) that signs them instead. A certificate an
+intermediate issues is written with the intermediate after it, so services keep
+trusting only the root. `CA.IssueService` issues a service's one certificate: a server
+certificate for the DNS names and IPs other services dial, and a client
+certificate carrying the service name as the URI SAN `spiffe://aioz/<name>`,
+which the new `tlsconfig.Identity` reads back, so the same pair goes into the
+service's `grpcapi` server and its `grpcclient` connections. `IssueServer` and
+`IssueClient` issue a server-only or client-only one. ECDSA P-256 by default, RSA-3072 on request;
+5-year CA and 90-day leaves by default, and a leaf may not outlive its CA.
+Files are `<name>.pem` (0644) and `<name>.key.pem` (0600), never overwritten,
+both or neither, the layout cert-manager and Vault produce too.
+`aiozkey tls ca|intermediate|service|server|client|inspect` is the command over it, with
+`aiozkey jwt keygen --type ml-dsa-*`; both ship in the `tools/aiozkey` release
+after this one, because the tool builds against a released aioz-common. The file
+writing `jwt` already did moved to `internal/keyfile`, shared by both.
+
+**`tlsconfig`: one place that builds every TLS config, with post-quantum key
+exchange kept on.** `Server` and `Client` take a policy. `Internal` is for
+connections whose both ends we run: TLS 1.3 only, and with mutual TLS only the
+hybrid post-quantum key exchanges (X25519MLKEM768, SecP256r1MLKEM768,
+SecP384r1MLKEM1024). `Public` accepts TLS 1.2 and keeps Go's defaults:
+post-quantum preferred, classical allowed. Neither policy ever sets a
+classical-only `CurvePreferences`, which is how post-quantum gets switched off
+by accident. Certificate files are checked at startup (missing, mismatched,
+expired, not yet valid, CA with no certificate) and re-read when they change,
+so a rotation needs no restart; a half-finished rotation keeps serving the old
+pair. `Describe` reduces a connection to a bounded TLS version and key-exchange
+group (`pq`, `classical`, `none`) for logs and metrics.
+
 **`httpapi`, with `httpapi/echoapi` and `httpapi/ginapi`: the team HTTP API
 standard as code.** One `net/http` core renders the success envelope
 (`{"status":"success","data":...}`, a list as
@@ -161,6 +224,24 @@ over FTP to the team file server, where they are served at
 `FTP_PASSWORD` variables.
 
 ### Changed
+
+**Breaking: `redis` and `rabbitmq` connect with TLS 1.3 only** (they accepted
+TLS 1.2). Both are servers we run, so there is no third party to stay
+compatible with, and below TLS 1.3 there is no post-quantum key exchange. The
+TLS config now comes from `tlsconfig.Internal`, including for a `rediss://` URL,
+which can no longer bring TLS 1.2 back; the server name and `skip_verify` it
+sets are kept. Before upgrading, confirm every redis and broker the service
+reaches speaks TLS 1.3; for a post-quantum key exchange it also needs ML-KEM
+(OpenSSL 3.5 or later). New `TLSCAFile` (`tls-ca-file`) on both trusts a
+private CA without installing it system-wide.
+
+**`httpclient` reports remotes below TLS 1.3, and still connects.** The
+default minimum stays TLS 1.2, because the remotes are mostly third parties. A
+host that answers over TLS 1.2 or older gets one warning per client, with
+`host`, `tls_version` and `group`; the new `http_tls` counter, tagged by
+`version` and `group` (`pq`, `classical`, `none`), counts every response over
+TLS. Together they show which remotes would break if the minimum were raised,
+and which already get a post-quantum key exchange.
 
 **Breaking: `jwt` refuses RSA keys under 3072 bits** (it took 2048).
 `LoadKeyRing`, `AlgorithmFor`, `GenerateKey` and `aiozkey jwt keygen` all

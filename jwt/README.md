@@ -171,8 +171,9 @@ The directory is flat:
 | `.*` | ignored, which covers the `..data` symlinks of a Kubernetes secret mount. |
 | anything else | ignored, and listed in `Skipped()` so a key saved as `new.key` by mistake is not silently missing. |
 
-Keys are Ed25519 (`EdDSA`) or RSA of at least 3072 bits (`RS256`); anything
-else fails the load, naming the file. So does a missing directory, an empty
+Keys are Ed25519 (`EdDSA`), RSA of at least 3072 bits (`RS256`), or ML-DSA
+(`ML-DSA-44`, `-65`, `-87`, with Go 1.27); anything else fails the load,
+naming the file. So does a missing directory, an empty
 one, an active name with no `<name>.pem`, and a `<name>.pem` and
 `<name>.pub.pem` that hold different keys.
 
@@ -242,6 +243,44 @@ from the first day: adding one later means every already-issued token lacks
 it, so the rotation you wanted the header for is exactly the moment it is not
 there.
 
+## Post-quantum: ML-DSA
+
+Every key-pair algorithm above (RSA, ECDSA, Ed25519) can be broken by a large
+enough quantum computer; the HMAC ones cannot, and HS256 with its 32-byte
+secret keeps about 128 bits of security against one. For tokens signed with a
+key pair, `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87` are FIPS 204 ML-DSA, under
+the names the IETF JOSE draft (draft-ietf-cose-dilithium) gives them.
+
+```go
+key, err := jwt.GenerateKey(jwt.KeyTypeMLDSA65, 0) // or aiozkey jwt keygen --type ml-dsa-65
+```
+
+They work everywhere the others do: `NewKeySigner`, `NewKeyVerifier`,
+`LoadKeyRing`, `Thumbprint` (the draft's `AKP` JWK: `alg`, `kty`, `pub`).
+The parameter set is part of the algorithm, so an ML-DSA-44 key is refused for
+`ML-DSA-65` at construction.
+
+Before moving to it:
+
+- **Go 1.27.** The standard library's `crypto/mldsa` arrived in Go 1.27. This
+  module still builds with Go 1.26, where the ML-DSA algorithms fail at
+  construction with an error that says so.
+- **Token size.** A small access token is about 3.4 KB with ML-DSA-44 and
+  4.6 KB with ML-DSA-65 (6.3 KB with ML-DSA-87, which `GenerateKey` does not
+  offer). A browser keeps at most 4 KB in one cookie, and proxies cap request
+  headers (nginx at 8 KB by default). Measure a real token against every hop
+  before switching.
+- **Every verifier.** Few JWT libraries verify ML-DSA yet. A service, gateway
+  or partner that checks our tokens with another library rejects every token
+  after the switch, so list them and move them in the same release.
+- **Moving is a cutover.** The house plan for a key ring is a hard cutover:
+  generate an ML-DSA key, make it the active key, and drop the old one in the
+  same deploy. Every access token in flight stops verifying; a client holding
+  a refresh token (opaque, from `secret`, so unaffected) gets a new one, and
+  any other caller signs in again. The token-security convention allows this
+  as an explicit decision recorded in the README or merge request. The three-step rotation
+  above works too, for a ring whose verifiers can take both algorithms.
+
 ## Testing
 
 `Sign` and `Verify` take a `context.Context` and read the clock from it through
@@ -272,6 +311,7 @@ const (
     PS256, PS384, PS512               // RSA PSS
     ES256, ES384, ES512               // ECDSA
     EdDSA                             // Ed25519
+    MLDSA44, MLDSA65, MLDSA87         // ML-DSA, post-quantum; Go 1.27
 )
 
 type Claims struct {
@@ -320,7 +360,7 @@ func ParsePrivateKeyPEM(b []byte) (crypto.Signer, error)
 func ParsePublicKeyPEM(b []byte) (crypto.PublicKey, error)
 
 type KeyType string
-const KeyTypeEd25519, KeyTypeRSA KeyType
+const KeyTypeEd25519, KeyTypeRSA, KeyTypeMLDSA65, KeyTypeMLDSA44 KeyType
 func GenerateKey(kind KeyType, rsaBits int) (crypto.Signer, error)
 func GenerateSecret(alg Algorithm) ([]byte, error)
 func WritePrivateKey(dir, name string, key crypto.Signer) (KeyInfo, error)
