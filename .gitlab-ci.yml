@@ -12,7 +12,7 @@
 # credentials.
 
 include:
-  - project: tuan.quang.tran/aioz-ci-template
+  - project: aioz-cicd/aioz-ci-template
     ref: v1.0.0
     file: profiles/library.yml
 
