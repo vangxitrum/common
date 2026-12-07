@@ -3,6 +3,14 @@
 // (IssueService), or a server-only or client-only one where a process does
 // just one of the two.
 //
+// # Chains
+//
+// A root from NewCA signs service certificates directly, or signs one level of
+// intermediate CA (IssueIntermediate) that signs them instead. Servers and
+// clients trust only the root either way: a certificate issued by an
+// intermediate is written with the intermediate after it, so <name>.pem is the
+// whole chain up to, and not including, the root.
+//
 // It is for development, tests and small deployments. Production certificates
 // come from cert-manager or Vault; they are laid out the same way, so a service
 // does not care which one issued its files.
@@ -25,6 +33,7 @@
 package certgen
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -65,8 +74,9 @@ const (
 
 // Default validity periods.
 const (
-	DefaultCAValidity   = 5 * 365 * 24 * time.Hour
-	DefaultLeafValidity = 90 * 24 * time.Hour
+	DefaultCAValidity           = 5 * 365 * 24 * time.Hour
+	DefaultIntermediateValidity = 365 * 24 * time.Hour
+	DefaultLeafValidity         = 90 * 24 * time.Hour
 )
 
 const (
@@ -107,16 +117,24 @@ type CAOptions struct {
 type CA struct {
 	cert *x509.Certificate
 	key  crypto.Signer
+
+	// chain is what follows a certificate this CA issues in its PEM file:
+	// nothing for a root, the intermediate and anything above it short of the
+	// root for an intermediate.
+	chain []*x509.Certificate
 }
 
 // Certificate returns the CA certificate.
 func (ca *CA) Certificate() *x509.Certificate { return ca.cert }
 
-// NewCA makes a self-signed CA and writes it to dir as <name>.pem and
+// NewCA makes a self-signed root CA and writes it to dir as <name>.pem and
 // <name>.key.pem.
 //
-// The CA can sign only leaf certificates (path length zero), so a leaked
-// server key cannot be used to mint an intermediate.
+// The root has path length one: it signs service certificates, or one level
+// of intermediate CA (IssueIntermediate), which can sign only service
+// certificates. A chain longer than root, intermediate, leaf fails
+// verification everywhere, so a leaked intermediate key cannot mint another
+// CA.
 func NewCA(dir, name string, opts CAOptions) (*CA, Issued, error) {
 	if opts.CommonName == "" {
 		opts.CommonName = name
@@ -142,20 +160,95 @@ func NewCA(dir, name string, opts CAOptions) (*CA, Issued, error) {
 		NotAfter:              now.Add(opts.Validity),
 		IsCA:                  true,
 		BasicConstraintsValid: true,
-		MaxPathLen:            0,
-		MaxPathLenZero:        true,
+		MaxPathLen:            1,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 	}
 
-	issued, err := write(dir, name, tmpl, tmpl, key, key)
+	issued, err := write(dir, name, tmpl, tmpl, key, key, nil)
 	if err != nil {
 		return nil, Issued{}, err
 	}
 	return &CA{cert: issued.Cert, key: key}, issued, nil
 }
 
-// LoadCA reads a CA written by NewCA, or any CA certificate and its PKCS#8,
-// PKCS#1 or SEC 1 private key.
+// IntermediateOptions configures IssueIntermediate.
+type IntermediateOptions struct {
+	// CommonName defaults to the file name.
+	CommonName string
+	// KeyType defaults to KeyTypeECDSA.
+	KeyType KeyType
+	// Validity defaults to DefaultIntermediateValidity.
+	Validity time.Duration
+}
+
+// IssueIntermediate issues an intermediate CA and writes it to dir as
+// <name>.pem and <name>.key.pem.
+//
+// The intermediate has path length zero: it signs service certificates and
+// nothing else. Every server keeps trusting only the root; the intermediate
+// travels in each service's <name>.pem after its certificate. It may not
+// outlive the CA that issues it.
+func (ca *CA) IssueIntermediate(dir, name string, opts IntermediateOptions) (*CA, Issued, error) {
+	if !canSignCA(ca.cert) {
+		return nil, Issued{}, Error.Errorf(
+			"%s has path length zero and can sign service certificates only; "+
+				"an intermediate needs a root made with path length one, as NewCA now makes",
+			ca.cert.Subject.CommonName)
+	}
+	if opts.CommonName == "" {
+		opts.CommonName = name
+	}
+	if opts.Validity == 0 {
+		opts.Validity = DefaultIntermediateValidity
+	}
+
+	now := time.Now()
+	tmpl := &x509.Certificate{
+		Subject:               pkix.Name{CommonName: opts.CommonName},
+		NotBefore:             now.Add(-backdate),
+		NotAfter:              now.Add(opts.Validity),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		MaxPathLen:            0,
+		MaxPathLenZero:        true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	if err := ca.checkLifetime(tmpl); err != nil {
+		return nil, Issued{}, err
+	}
+
+	key, err := generateKey(opts.KeyType)
+	if err != nil {
+		return nil, Issued{}, err
+	}
+	serial, err := serialNumber()
+	if err != nil {
+		return nil, Issued{}, err
+	}
+	tmpl.SerialNumber = serial
+
+	issued, err := write(dir, name, tmpl, ca.cert, key, ca.key, ca.chain)
+	if err != nil {
+		return nil, Issued{}, err
+	}
+	chain := append([]*x509.Certificate{issued.Cert}, ca.chain...)
+	return &CA{cert: issued.Cert, key: key, chain: chain}, issued, nil
+}
+
+// canSignCA reports whether a CA certificate may sign another CA: its path
+// length is unlimited or at least one.
+func canSignCA(cert *x509.Certificate) bool {
+	// A parsed certificate has MaxPathLen -1 when no limit is set, and
+	// MaxPathLenZero only when the limit is an explicit zero.
+	return cert.BasicConstraintsValid && (cert.MaxPathLen != 0 || !cert.MaxPathLenZero)
+}
+
+// LoadCA reads a CA written by NewCA or IssueIntermediate, or any CA
+// certificate and its PKCS#8, PKCS#1 or SEC 1 private key.
+//
+// The CA certificate is the first in the file. For an intermediate, it and
+// any other certificate in the file that is not self-signed are appended to
+// every certificate it issues; a root, being self-signed, never is.
 func LoadCA(certPath, keyPath string) (*CA, error) {
 	certPEM, err := os.ReadFile(certPath)
 	if err != nil {
@@ -166,14 +259,14 @@ func LoadCA(certPath, keyPath string) (*CA, error) {
 		return nil, Error.Wrap(err)
 	}
 
-	block, _ := pem.Decode(certPEM)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return nil, Error.Errorf("%s holds no PEM certificate", certPath)
-	}
-	cert, err := x509.ParseCertificate(block.Bytes)
+	certs, err := parseCertificates(certPEM)
 	if err != nil {
 		return nil, Error.Errorf("%s: %w", certPath, err)
 	}
+	if len(certs) == 0 {
+		return nil, Error.Errorf("%s holds no PEM certificate", certPath)
+	}
+	cert := certs[0]
 	if !cert.IsCA || cert.KeyUsage&x509.KeyUsageCertSign == 0 {
 		return nil, Error.Errorf("%s is not a CA certificate", certPath)
 	}
@@ -185,7 +278,36 @@ func LoadCA(certPath, keyPath string) (*CA, error) {
 	if !publicKeysEqual(cert.PublicKey, key.Public()) {
 		return nil, Error.Errorf("%s is not the key of %s", keyPath, certPath)
 	}
-	return &CA{cert: cert, key: key}, nil
+	var chain []*x509.Certificate
+	for _, c := range certs {
+		if !selfSigned(c) {
+			chain = append(chain, c)
+		}
+	}
+	return &CA{cert: cert, key: key, chain: chain}, nil
+}
+
+func parseCertificates(data []byte) ([]*x509.Certificate, error) {
+	var certs []*x509.Certificate
+	for {
+		var block *pem.Block
+		block, data = pem.Decode(data)
+		if block == nil {
+			return certs, nil
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		certs = append(certs, cert)
+	}
+}
+
+func selfSigned(cert *x509.Certificate) bool {
+	return bytes.Equal(cert.RawIssuer, cert.RawSubject) && cert.CheckSignatureFrom(cert) == nil
 }
 
 // ServiceOptions configures IssueService.
@@ -294,10 +416,8 @@ func (ca *CA) issue(
 	now := time.Now()
 	tmpl.NotBefore = now.Add(-backdate)
 	tmpl.NotAfter = now.Add(validity)
-	if tmpl.NotAfter.After(ca.cert.NotAfter) {
-		return Issued{}, Error.Errorf(
-			"the certificate would outlive its CA, which expires at %s; shorten the validity or renew the CA",
-			ca.cert.NotAfter.Format(time.RFC3339))
+	if err := ca.checkLifetime(tmpl); err != nil {
+		return Issued{}, err
 	}
 
 	key, err := generateKey(kind)
@@ -315,14 +435,25 @@ func (ca *CA) issue(
 		tmpl.KeyUsage |= x509.KeyUsageKeyEncipherment
 	}
 
-	return write(dir, name, tmpl, ca.cert, key, ca.key)
+	return write(dir, name, tmpl, ca.cert, key, ca.key, ca.chain)
 }
 
-// write signs tmpl and writes the certificate and key, both or neither.
+func (ca *CA) checkLifetime(tmpl *x509.Certificate) error {
+	if tmpl.NotAfter.After(ca.cert.NotAfter) {
+		return Error.Errorf(
+			"the certificate would outlive its CA, which expires at %s; shorten the validity or renew the CA",
+			ca.cert.NotAfter.Format(time.RFC3339))
+	}
+	return nil
+}
+
+// write signs tmpl and writes the certificate, followed by chain, and its key:
+// both files or neither.
 func write(
 	dir, name string,
 	tmpl, parent *x509.Certificate,
 	key, signer crypto.Signer,
+	chain []*x509.Certificate,
 ) (Issued, error) {
 	if err := checkName(name); err != nil {
 		return Issued{}, err
@@ -352,6 +483,9 @@ func write(
 		return Issued{}, Error.Wrap(err)
 	}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	for _, c := range chain {
+		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})...)
+	}
 	if err := keyfile.WriteNew(dir, certPath, certPEM, 0o644); err != nil {
 		// Both or neither: a key with no certificate is a file nobody can use
 		// and somebody has to find and delete.
