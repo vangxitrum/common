@@ -49,8 +49,9 @@ service's `grpcapi` server and its `grpcclient` connections. `IssueServer` and
 5-year CA and 90-day leaves by default, and a leaf may not outlive its CA.
 Files are `<name>.pem` (0644) and `<name>.key.pem` (0600), never overwritten,
 both or neither, the layout cert-manager and Vault produce too.
-`aiozkey tls ca|intermediate|service|server|client|inspect` is the command over it; it needs this
-release, so bump `tools/aiozkey` to it before tagging the tool. The file
+`aiozkey tls ca|intermediate|service|server|client|inspect` is the command over it, with
+`aiozkey jwt keygen --type ml-dsa-*`; both ship in the `tools/aiozkey` release
+after this one, because the tool builds against a released aioz-common. The file
 writing `jwt` already did moved to `internal/keyfile`, shared by both.
 
 **`tlsconfig`: one place that builds every TLS config, with post-quantum key

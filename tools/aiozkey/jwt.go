@@ -73,9 +73,8 @@ key and puts in every token it signs.`,
 	cmd.Flags().StringVar(&publicDir, "public-dir", "", "directory for the public key (default: --dir)")
 	cmd.Flags().StringVar(&name, "name", "", "key name, e.g. 2026-10; the active-key name LoadKeyRing selects")
 	cmd.Flags().StringVar(&keyType, "type", string(jwt.KeyTypeEd25519),
-		fmt.Sprintf("key type: %s, %s, or post-quantum %s or %s (Go 1.27 build)",
-			jwt.KeyTypeEd25519, jwt.KeyTypeRSA, jwt.KeyTypeMLDSA65, jwt.KeyTypeMLDSA44))
-	cmd.Flags().IntVar(&rsaBits, "rsa-bits", 0, "RSA key size (default and minimum 3072)")
+		fmt.Sprintf("key type: %s or %s", jwt.KeyTypeEd25519, jwt.KeyTypeRSA))
+	cmd.Flags().IntVar(&rsaBits, "rsa-bits", 0, "RSA key size (default 3072, minimum 2048)")
 	_ = cmd.MarkFlagRequired("dir")
 	_ = cmd.MarkFlagRequired("name")
 	return cmd

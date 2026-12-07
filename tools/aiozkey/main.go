@@ -41,7 +41,7 @@ func newRootCommand() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(newJWTCommand(), newTLSCommand(), newVersionCommand())
+	root.AddCommand(newJWTCommand(), newVersionCommand())
 	return root
 }
 

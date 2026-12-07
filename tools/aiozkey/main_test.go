@@ -73,7 +73,7 @@ func TestKeygenLoadsIntoKeyRing(t *testing.T) {
 		alg  jwt.Algorithm
 	}{
 		{nil, jwt.EdDSA},
-		{[]string{"--type", "rsa", "--rsa-bits", "3072"}, jwt.RS256},
+		{[]string{"--type", "rsa", "--rsa-bits", "2048"}, jwt.RS256},
 	} {
 		t.Run(string(tc.alg), func(t *testing.T) {
 			t.Parallel()

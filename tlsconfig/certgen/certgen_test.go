@@ -57,8 +57,8 @@ func handshake(t *testing.T, server, client *tls.Config) tls.ConnectionState {
 	defer cancel()
 
 	a, b := net.Pipe()
-	defer a.Close()
-	defer b.Close()
+	defer func() { _ = a.Close() }()
+	defer func() { _ = b.Close() }()
 	serverConn, clientConn := tls.Server(a, server), tls.Client(b, client)
 
 	clientErr := make(chan error, 1)

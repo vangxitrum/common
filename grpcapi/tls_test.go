@@ -173,7 +173,7 @@ func TestHealthListenerIsPlaintext(t *testing.T) {
 	probeConn, err := grpc.NewClient(server.HealthAddr().String(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
-	defer probeConn.Close()
+	defer func() { _ = probeConn.Close() }()
 	requireServing(t, probeConn)
 
 	// It serves health and nothing else.

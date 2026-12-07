@@ -23,8 +23,8 @@ func handshake(t *testing.T, server, client *tls.Config) (tls.ConnectionState, e
 	defer cancel()
 
 	serverConn, clientConn := net.Pipe()
-	defer serverConn.Close()
-	defer clientConn.Close()
+	defer func() { _ = serverConn.Close() }()
+	defer func() { _ = clientConn.Close() }()
 
 	if client.ServerName == "" && !client.InsecureSkipVerify {
 		client = client.Clone()
