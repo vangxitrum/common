@@ -205,6 +205,15 @@ Migrating a service:
 implementing it needs `DownloadRange`, `CreateLocalTicket` and `Account`;
 `depintest.Recorder` and the `log` provider already have them.
 
+**Go 1.27.4.** Every module (`aioz-common`, `httpapi/echoapi`,
+`httpapi/ginapi`, `tools/aiozkey`) now declares `go 1.27.4`, so building any
+of them needs Go 1.27.4 or newer.
+
+**`testcontainers-go` v0.42.0** for the container tests. It uses the
+maintained `moby/moby` client in place of `docker/docker`, which has open
+advisories and no fixed release. The container tests now skip as intended when
+there is no Docker daemon; before, testcontainers panicked first.
+
 **`Critical` attaches its stack as `callstack`, not `stacktrace`,** and
 `logger.Stack()` returns the same trimmed `function:line` shape as every other
 stack this package prints instead of its own `function\n\tfile:line` one.
@@ -215,6 +224,22 @@ wanted, and a `Critical` with no error filed a call stack as
 should move to `log.origin.stack_trace`.**
 
 ### Fixed
+
+**Vulnerable dependencies upgraded** (found by `govulncheck` and the Go
+vulnerability database):
+
+- `github.com/labstack/echo/v4` v4.16.0 -> v4.16.3 in `httpapi/echoapi`
+  (GO-2026-6872, GO-2026-6875: the reverse proxy forwarded a client-supplied
+  `X-Real-IP` upstream).
+- `golang.org/x/net` v0.59.0 -> v0.62.0 in every module (GO-2026-6603, -6610,
+  -6611, -6612, -6617, -6860, -6866).
+- `github.com/quic-go/quic-go` v0.57.1/v0.59.0 -> v0.59.1 (GO-2026-5676,
+  HTTP/3 QPACK memory exhaustion).
+- `golang.org/x/crypto` v0.57.0 -> v0.59.0 (GO-2026-5932).
+- Reached from the container tests: `go.opentelemetry.io/otel` family v1.46.0
+  -> v1.47.0 (GO-2026-6974, -6975), `github.com/klauspost/compress` v1.18.0 ->
+  v1.20.2 (GO-2026-5841, -6865), `github.com/moby/go-archive` v0.1.0 -> v0.3.0
+  (GO-2026-6253), `github.com/moby/sys/user` v0.4.0 -> v0.4.1 (GO-2026-6686).
 
 **Histogram bucket bounds that are whole tens are no longer truncated.**
 `formatFloat` trimmed trailing zeros from every bound, so a bucket of `10`

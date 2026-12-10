@@ -11,7 +11,7 @@ A hand-rolled `openssl` recipe drifts from what `jwt.LoadKeyRing` expects, and a
 go install gitlab.internal/tuan.quang.tran/aioz-common/tools/aiozkey@latest
 ```
 
-It needs Go 1.26 or newer and the setup every private module here needs: `GOPRIVATE=gitlab.internal` and git access to `gitlab.internal`.
+It needs Go 1.27.4 or newer and the setup every private module here needs: `GOPRIVATE=gitlab.internal` and git access to `gitlab.internal`.
 `@latest` is the newest `tools/aiozkey/v*` tag; pin one, such as `@v0.1.0`, to get the same binary every time.
 `aiozkey version` prints the version that was installed.
 

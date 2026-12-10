@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/go-connections/nat"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -177,7 +176,7 @@ func startBrokerOn(hostPort string) (*broker, error) {
 				"RABBITMQ_DEFAULT_USER": testUser,
 				"RABBITMQ_DEFAULT_PASS": testPassword,
 			},
-			WaitingFor: wait.ForListeningPort(nat.Port("5672/tcp")).
+			WaitingFor: wait.ForListeningPort("5672/tcp").
 				WithStartupTimeout(2 * time.Minute),
 		},
 		Started: true,
@@ -223,7 +222,7 @@ func (b *broker) start(t *testing.T) {
 	defer cancel()
 
 	require.NoError(t, b.container.Start(ctx))
-	require.NoError(t, wait.ForListeningPort(nat.Port("5672/tcp")).
+	require.NoError(t, wait.ForListeningPort("5672/tcp").
 		WithStartupTimeout(2*time.Minute).
 		WaitUntilReady(ctx, b.container))
 }
