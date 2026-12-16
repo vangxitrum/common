@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Removed
+
+**`depin` and `depin/depintest`, along with the `gitlab.internal/aioz-depin/go-sdk`
+dependency and `gogo/protobuf` replace directive.** The root `go.mod` no longer
+requires `go-sdk` or any private module, and consumers no longer need the
+`replace github.com/gogo/protobuf => github.com/regen-network/protobuf`
+workaround.
+
 ### Added
 
 **`grpcapi` and `grpcclient`: a configured gRPC server and client, with TLS

@@ -145,7 +145,7 @@ ETag is available for a later conditional delete without draining the object.
 
 ## The SDK retries, and nothing here retries on top of it
 
-`slack` and `depin` drive `retry` themselves. This package does not, because an
+`slack` drives `retry` itself. This package does not, because an
 outer loop would wrap only the methods here - a call through the embedded
 `*s3.Client` would get different behavior, silently. One layer that covers
 every call is the honest shape, and it keeps two budgets from multiplying.
@@ -179,14 +179,6 @@ library grows has to be re-exported through it. `*s3.Client` has around ninety
 methods and we use nine. An interface over it would either lock the other
 eighty-one away or grow forever, and a caller would type-assert back to the
 concrete type the first time it needed a ranged `GetObject`.
-
-This is also why `depin.Storage` is not reused. That interface is a capability
-model - opaque file ids the coordinator mints, tickets, contracts, placements.
-S3 is a namespace model: a key the caller chose, prefix listings, ETags,
-conditional deletes. The intersection is `Put`, `Get` and `Delete`, and
-everything else on both sides falls outside it. The vocabulary is shared
-instead: the same `Error` shape and the same code names, so a service moving
-between them gets a mechanical diff.
 
 ## What this package does not do
 

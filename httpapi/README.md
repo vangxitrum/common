@@ -194,13 +194,7 @@ nanoseconds, a content hash - never from the rendered body.
 
 ## Why two modules more
 
-`httpapi/echoapi` and `httpapi/ginapi` are Go modules of their own:
-
-- A service on echo never downloads gin, and the other way round.
-- gin v1.12 needs quic-go 0.59, which breaks the libp2p WebTransport code that
-  `aioz-common/depin` reaches through go-sdk. In the root module it broke the
-  build. **A gin service that also imports `depin` hits the same conflict**;
-  pin quic-go to what go-sdk needs in that service until go-sdk moves.
+`httpapi/echoapi` and `httpapi/ginapi` are Go modules of their own so a service on echo never downloads gin, and the other way round.
 
 The adapters import `httpapi/internal/conformance`, the suite both must pass:
 the same requests, the same statuses, headers and bodies. A change to either

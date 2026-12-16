@@ -15,7 +15,7 @@ It needs Go 1.26 or newer and the setup every private module here needs: `GOPRIV
 `@latest` is the newest `tools/aiozkey/v*` tag; pin one, such as `@v0.1.0`, to get the same binary every time.
 `aiozkey version` prints the version that was installed.
 
-It is a module of its own, apart from aioz-common's root module, because the root `go.mod` carries a `replace` directive (gogo/protobuf, for depin's go-sdk) and `go install <path>@<version>` refuses any module that has one.
+It is a module of its own, apart from aioz-common's root module, so installing it does not pull the root module's server and client dependencies.
 It requires a released aioz-common, so what it builds is what its tests ran against.
 
 ## jwt keygen

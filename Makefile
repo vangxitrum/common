@@ -10,10 +10,9 @@ GOLANGCI_LINT := $(shell go env GOPATH)/bin/golangci-lint
 # Nested modules: each framework adapter is its own module, and so is each
 # tool under tools/, so ./... from the root does not reach them.
 ADAPTERS := httpapi/echoapi httpapi/ginapi
-# A tool is its own module so `go install <path>@<version>` works: the root
-# go.mod carries a replace directive (gogo/protobuf, for go-sdk), and go install
-# refuses a module that has one. Tested with GOWORK=off, against the released
-# aioz-common its go.mod requires, because that is what an install builds.
+# A tool is its own module so `go install <path>@<version>` only pulls the
+# tool's dependencies. Tested with GOWORK=off, against the released aioz-common
+# its go.mod requires, because that is what an install builds.
 TOOLS := tools/aiozkey
 .PHONY: lint lint-fix lint-modules fmt test test-adapters test-tools test-integration
 

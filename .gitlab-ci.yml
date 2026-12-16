@@ -17,7 +17,8 @@ include:
     file: profiles/library.yml
 
 variables:
-  # gitlab.internal hosts aioz-depin/go-sdk, which the depin package imports.
+  # gitlab.internal hosts aioz-common itself, which nested modules like
+  # tools/aiozkey fetch as a released dependency when tested with GOWORK=off.
   # 10.0.0.50 is the same GitLab by IP and is not used here, so the default is
   # narrowed to the one host this repository actually needs.
   GO_PRIVATE_HOSTS: "gitlab.internal/"
@@ -38,37 +39,18 @@ stages:
   - test
   - integration
 
+# The nested modules: the framework adapters, httpapi/echoapi and
+# httpapi/ginapi, so a service on one framework never builds the other; and
+# the tools under tools/, so `go install <path>@<version>` only pulls the
+# tool's dependencies. The shared lint and test jobs run from the root, where
+# `./...` stops at a nested go.mod, so these jobs lint, vet and test each
+# nested module. The adapters' shared conformance suite is what keeps the two
+# answering byte for byte alike.
+#
 # GOPRIVATE takes gitlab.internal off proxy.golang.org and sum.golang.org and
 # sends the fetch straight to git; the insteadOf rewrites then authenticate it
-# as the job token. Both spellings are rewritten because go resolves the https
-# form while the module's own remote is the ssh one. The shared
-# .aioz-go-private does all of this - it is referenced rather than repeated.
-#
-# This depends on the go-sdk project allowing this project's CI_JOB_TOKEN under
-# Settings -> CI/CD -> Job token permissions. Without that grant the clone
-# fails with a 403 and the job dies at module download.
-#
-# Referencing .aioz-lint's own before_script after it is required: overriding
-# before_script replaces the shared one, and the shared one is what installs
-# golangci-lint.
-lint:
-  before_script:
-    - !reference [.aioz-go-private, before_script]
-    - !reference [.aioz-lint, before_script]
-
-test:
-  before_script:
-    - !reference [.aioz-go-private, before_script]
-    - !reference [.aioz-test, before_script]
-
-# The nested modules: the framework adapters, httpapi/echoapi and
-# httpapi/ginapi, so a service on one framework never builds the other and gin's
-# dependencies (quic-go 0.59) cannot break depin's libp2p in this module; and
-# the tools under tools/, so `go install <path>@<version>` works, which the
-# root go.mod's replace directive forbids. The shared lint and test jobs run
-# from the root, where `./...` stops at a nested go.mod, so these jobs lint,
-# vet and test each nested module. The adapters' shared conformance suite is
-# what keeps the two answering byte for byte alike.
+# as the job token via the shared .aioz-go-private. Needed here because
+# tools/aiozkey builds against a released aioz-common tag with GOWORK=off.
 modules:
   extends:
     - .aioz-rules
@@ -111,8 +93,6 @@ vet-386:
     GOARCH: "386"
     # -race is unavailable on 386, and this job only needs to typecheck.
     CGO_ENABLED: "0"
-  before_script:
-    - !reference [.aioz-go-private, before_script]
   script:
     - go vet ./...
 
@@ -150,7 +130,6 @@ integration:
     paths:
       - .cache/
   before_script:
-    - !reference [.aioz-go-private, before_script]
     - !reference [.aioz-test, before_script]
   script:
     - go test -race -timeout 20m ./redis/... ./rabbitmq/... ./postgres/...

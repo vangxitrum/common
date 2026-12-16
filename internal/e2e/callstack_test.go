@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
-	"gitlab.internal/tuan.quang.tran/aioz-common/depin"
 	"gitlab.internal/tuan.quang.tran/aioz-common/logger"
 	"gitlab.internal/tuan.quang.tran/aioz-common/logging"
 )
@@ -122,11 +122,6 @@ func TestCriticalCarriesItsCallStackWithoutBeingConfigured(t *testing.T) {
 
 // fetchAndLog is a stand-in for the service layer that handles a failure.
 func fetchAndLog(log *slog.Logger) {
-	storage := depin.NewLog(slog.New(slog.DiscardHandler))
-	err := storage.Download(context.Background(), [16]byte{}, discardWriter{})
+	err := errors.New("download: not_found")
 	log.Error("could not fetch the file", "err", err)
 }
-
-type discardWriter struct{}
-
-func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
