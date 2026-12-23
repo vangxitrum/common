@@ -693,24 +693,24 @@ func Logger(logs *Logs) *slog.Logger { return slog.New(slog.NewJSONHandler(logs,
 func RunLogs(t *testing.T, h http.Handler, logs *Logs) {
 	t.Helper()
 	for _, c := range []struct {
-		name, method, path, reqID string
-		msgPrefix, msgSuffix      string
-		attrs                     map[string]any
-		absent                    []string
+		name, method, path, reqID, level string
+		msgPrefix, msgSuffix             string
+		attrs                            map[string]any
+		absent                           []string
 	}{
-		{"success", "GET", "/v1/items/42?token=secret", "log-1",
+		{"success", "GET", "/v1/items/42?token=secret", "log-1", "INFO",
 			"\x1b[94mGET\x1b[0m status:\x1b[32m200\x1b[0m latency:", " url:/v1/items/42",
 			map[string]any{"group": "api", "route": "/v1/items/:id"},
 			[]string{"reason", "err"}},
-		{"unrouted", "GET", "/v1/nothing-here", "log-2",
+		{"unrouted", "GET", "/v1/nothing-here", "log-2", "WARN",
 			"\x1b[94mGET\x1b[0m status:\x1b[33m404\x1b[0m latency:", " url:/v1/nothing-here",
 			map[string]any{"group": "api", "reason": "route-not-found"},
 			[]string{"err"}},
-		{"server fault", "GET", "/v1/plain", "log-3",
+		{"server fault", "GET", "/v1/plain", "log-3", "ERROR",
 			"\x1b[94mGET\x1b[0m status:\x1b[31m500\x1b[0m latency:", " url:/v1/plain",
 			map[string]any{"group": "api", "reason": "internal", "err": "db down: host 10.0.0.5"},
 			nil},
-		{"three-letter method", "POST", "/v1/password", "log-4",
+		{"three-letter method", "POST", "/v1/password", "log-4", "INFO",
 			"\x1b[92mPST\x1b[0m status:\x1b[32m200\x1b[0m latency:", " url:/v1/password",
 			map[string]any{"group": "api"},
 			nil},
@@ -740,8 +740,8 @@ func RunLogs(t *testing.T, h http.Handler, logs *Logs) {
 				t.Errorf("request_id %v, want the response's %q and never the caller's %q",
 					access["request_id"], id, c.reqID)
 			}
-			if access["level"] != "INFO" {
-				t.Errorf("level %v", access["level"])
+			if access["level"] != c.level {
+				t.Errorf("level %v, want %v", access["level"], c.level)
 			}
 			for k, want := range c.attrs {
 				if access[k] != want {

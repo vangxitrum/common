@@ -207,11 +207,12 @@ func formatLatency(d time.Duration) string {
 	}
 }
 
-// LogAccess writes one access log record, at info, in the group "api": the
+// LogAccess writes one access log record in the group "api" at a level
+// matching a.Status (error for 5xx, warn for 4xx, info otherwise): the
 // request line as the message, and the request id, route, client address,
 // response size and user agent as attributes, plus the error's reason when
-// the request failed and its text when that was a server fault. A server fault is logged again,
-// with its cause and stack, by LogError.
+// the request failed and its text when that was a server fault. A server fault
+// is logged again, with its cause and stack, by LogError.
 func LogAccess(ctx context.Context, log *slog.Logger, a Access) {
 	if log == nil {
 		return
@@ -234,5 +235,13 @@ func LogAccess(ctx context.Context, log *slog.Logger, a Access) {
 			attrs = append(attrs, "err", a.Err.Error())
 		}
 	}
-	log.InfoContext(ctx, RequestLine(a.Method, a.Status, a.Latency, a.Path, a.Plain), attrs...)
+	msg := RequestLine(a.Method, a.Status, a.Latency, a.Path, a.Plain)
+	switch {
+	case a.Status >= http.StatusInternalServerError:
+		log.ErrorContext(ctx, msg, attrs...)
+	case a.Status >= http.StatusBadRequest:
+		log.WarnContext(ctx, msg, attrs...)
+	default:
+		log.InfoContext(ctx, msg, attrs...)
+	}
 }

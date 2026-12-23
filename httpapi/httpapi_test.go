@@ -240,25 +240,77 @@ func TestRequestLineIsAiozStreamFormat(t *testing.T) {
 }
 
 func TestLogAccessIsOneApiGroupRecord(t *testing.T) {
-	var buf strings.Builder
-	log := slog.New(slog.NewJSONHandler(&buf, nil))
-	httpapi.LogAccess(t.Context(), log, httpapi.Access{
-		Method: "GET", Path: "/v1/videos/42", Route: "/v1/videos/:id", Status: 500,
-		Latency: 12 * time.Millisecond, RequestID: "r-1", Plain: true,
-		Err: errors.New("db down"),
-	})
-	var rec map[string]any
-	if err := json.Unmarshal([]byte(buf.String()), &rec); err != nil {
-		t.Fatalf("%v: %s", err, buf.String())
-	}
-	for k, want := range map[string]any{
-		"level": "INFO", "msg": "GET status:500 latency:012ms url:/v1/videos/42",
-		"group": "api", "request_id": "r-1", "route": "/v1/videos/:id",
-		"reason": "internal", "err": "db down",
+	for _, tc := range []struct {
+		name   string
+		status int
+		err    error
+		want   map[string]any
+		absent []string
+	}{
+		{
+			name:   "200 info",
+			status: http.StatusOK,
+			want: map[string]any{
+				"level":      "INFO",
+				"msg":        "GET status:200 latency:012ms url:/v1/videos/42",
+				"group":      "api",
+				"request_id": "r-1",
+				"route":      "/v1/videos/:id",
+			},
+			absent: []string{"reason", "err"},
+		},
+		{
+			name:   "400 warn",
+			status: http.StatusBadRequest,
+			err:    apierr.BadRequest("bad-input", "invalid input"),
+			want: map[string]any{
+				"level":      "WARN",
+				"msg":        "GET status:400 latency:012ms url:/v1/videos/42",
+				"group":      "api",
+				"request_id": "r-1",
+				"route":      "/v1/videos/:id",
+				"reason":     "bad-input",
+			},
+			absent: []string{"err"},
+		},
+		{
+			name:   "500 error",
+			status: http.StatusInternalServerError,
+			err:    errors.New("db down"),
+			want: map[string]any{
+				"level":      "ERROR",
+				"msg":        "GET status:500 latency:012ms url:/v1/videos/42",
+				"group":      "api",
+				"request_id": "r-1",
+				"route":      "/v1/videos/:id",
+				"reason":     "internal",
+				"err":        "db down",
+			},
+		},
 	} {
-		if rec[k] != want {
-			t.Errorf("%s = %v, want %v", k, rec[k], want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			var buf strings.Builder
+			log := slog.New(slog.NewJSONHandler(&buf, nil))
+			httpapi.LogAccess(t.Context(), log, httpapi.Access{
+				Method: "GET", Path: "/v1/videos/42", Route: "/v1/videos/:id", Status: tc.status,
+				Latency: 12 * time.Millisecond, RequestID: "r-1", Plain: true,
+				Err: tc.err,
+			})
+			var rec map[string]any
+			if err := json.Unmarshal([]byte(buf.String()), &rec); err != nil {
+				t.Fatalf("%v: %s", err, buf.String())
+			}
+			for k, want := range tc.want {
+				if rec[k] != want {
+					t.Errorf("%s = %v, want %v", k, rec[k], want)
+				}
+			}
+			for _, k := range tc.absent {
+				if v, ok := rec[k]; ok {
+					t.Errorf("%s = %v, want absent", k, v)
+				}
+			}
+		})
 	}
 }
 

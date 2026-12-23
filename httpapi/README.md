@@ -168,7 +168,7 @@ names the fields a client must fix.
 
 ## Request log
 
-One record per request, at info, in the group `api`, in aioz-stream's format:
+One record per request, in the group `api` (at `info`, `warn` for 4xx, `error` for 5xx), in aioz-stream's format:
 
 ```
 GET status:200 latency:012ms url:/v1/videos/42   group=api request_id=... route=/v1/videos/:id remote_ip=... bytes=56 user_agent=...
