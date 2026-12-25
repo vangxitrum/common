@@ -388,3 +388,113 @@ func TestNewWithoutInfoNamesTheHost(t *testing.T) {
 	require.Nil(t, serviceField(t, doc, "role"))
 	require.Nil(t, serviceField(t, doc, "environment"))
 }
+
+func writeJSONOutputs(
+	t *testing.T,
+	info deployenv.Info,
+	args ...any,
+) map[string]map[string]any {
+	t.Helper()
+
+	var console bytes.Buffer
+	cfg := defaults()
+	cfg.Format = "json"
+	cfg.File.Enabled = true
+	cfg.File.Format = "json"
+	cfg.File.Path = filepath.Join(t.TempDir(), "service.log")
+	handler, _, err := logging.New(
+		cfg,
+		logging.WithOutput(&console),
+		logging.WithInfo(info),
+	)
+	require.NoError(t, err)
+	slog.New(handler).Info("hello", args...)
+	require.NoError(t, shutdown(handler))
+
+	file, err := os.ReadFile(cfg.File.Path)
+	require.NoError(t, err)
+
+	records := make(map[string]map[string]any, 2)
+	for output, line := range map[string][]byte{
+		"console": console.Bytes(),
+		"file":    file,
+	} {
+		var record map[string]any
+		require.NoError(t, json.Unmarshal(line, &record), string(line))
+		records[output] = record
+	}
+	return records
+}
+
+func TestNewStampsTheInfoOnJSONOutputs(t *testing.T) {
+	t.Parallel()
+
+	info := deployenv.Info{Service: "svc", Role: "api", Env: "production"}
+	for output, record := range writeJSONOutputs(t, info) {
+		t.Run(output, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, "svc", record["service"])
+			require.Equal(t, "api", record["role"])
+			require.Equal(t, "production", record["env"])
+		})
+	}
+}
+
+func TestNewWithBlankInfoStampsNothingOnJSONOutputs(t *testing.T) {
+	t.Parallel()
+
+	for output, record := range writeJSONOutputs(t, deployenv.Info{}) {
+		t.Run(output, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, "hello", record["msg"])
+			require.NotContains(t, record, "service")
+			require.NotContains(t, record, "role")
+			require.NotContains(t, record, "env")
+		})
+	}
+}
+
+func TestRecordAttributesOverrideTheInfoOnJSONOutputs(t *testing.T) {
+	t.Parallel()
+
+	info := deployenv.Info{Service: "svc", Role: "api", Env: "production"}
+	for _, key := range []string{"service", "role", "env"} {
+		want := map[string]any{"service": "svc", "role": "api", "env": "production"}
+		want[key] = "from-record"
+
+		for output, record := range writeJSONOutputs(t, info, key, "from-record") {
+			t.Run(key+"/"+output, func(t *testing.T) {
+				t.Parallel()
+
+				for field, value := range want {
+					require.Equal(t, value, record[field], field)
+				}
+			})
+		}
+	}
+}
+
+func TestInfoDoesNotLeakIntoElasticsearchExtra(t *testing.T) {
+	t.Parallel()
+
+	cfg := defaults()
+	cfg.Elasticsearch.IndexFields = []string{"component"}
+	doc := shipOne(
+		t,
+		cfg,
+		deployenv.Info{Service: "svc", Role: "api", Env: "production"},
+	)
+
+	require.Equal(t, "svc", serviceField(t, doc, "name"))
+	require.Equal(t, "api", serviceField(t, doc, "role"))
+	require.Equal(t, "production", serviceField(t, doc, "environment"))
+
+	entry, ok := doc["log"].(map[string]any)
+	require.True(t, ok, "document has no log object: %v", doc)
+	extra, _ := entry["extra"].(map[string]any)
+	require.NotContains(t, extra, "env")
+	require.NotContains(t, extra, "service")
+	require.NotContains(t, extra, "role")
+}
