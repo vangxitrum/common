@@ -526,18 +526,5 @@ func logOrigin(doc map[string]any) map[string]any {
 // forms (DBG/INF/WRN/ERR/CRT) are for humans reading a terminal; a log store
 // wants the full word, which is also what Kibana's level filters offer.
 func ecsLevel(level slog.Level) string {
-	switch level {
-	case slog.LevelDebug:
-		return "DEBUG"
-	case slog.LevelInfo:
-		return "INFO"
-	case slog.LevelWarn:
-		return "WARN"
-	case slog.LevelError:
-		return "ERROR"
-	case LevelCritical:
-		return "CRITICAL"
-	default:
-		return strings.ToUpper(level.String())
-	}
+	return fullLevelStr(level)
 }

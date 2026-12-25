@@ -36,6 +36,8 @@ type consoleHandler struct {
 	// replace is Config.ReplaceAttr, applied to every attribute before it
 	// reaches stdout or a sink.
 	replace func(groups []string, a slog.Attr) slog.Attr
+
+	info map[string]string
 }
 
 func newConsoleHandler(level slog.Leveler, format Format, addSource bool, sinks []Sink) *consoleHandler {
@@ -141,12 +143,15 @@ func (h *consoleHandler) Handle(ctx context.Context, r slog.Record) error {
 
 func (h *consoleHandler) writeConsole(level slog.Level, t time.Time, msg, src string, attrs map[string]any) {
 	if h.format == FormatJSON {
-		m := make(map[string]any, len(attrs)+3)
+		m := make(map[string]any, len(attrs)+len(h.info)+3)
+		for k, v := range h.info {
+			m[k] = v
+		}
 		for k, v := range attrs {
 			m[k] = v
 		}
-		m["time"] = t.Format(time.RFC3339Nano)
-		m["level"] = levelStr(level)
+		m["time"] = t.UTC().Format(time.RFC3339Nano)
+		m["level"] = fullLevelStr(level)
 		m["msg"] = msg
 		if src != "" {
 			m["source"] = src
@@ -158,7 +163,7 @@ func (h *consoleHandler) writeConsole(level slog.Level, t time.Time, msg, src st
 
 	// colorized text
 	var sb strings.Builder
-	sb.WriteString(colorize(lightGray, t.Format(timeFormat)))
+	sb.WriteString(colorize(lightGray, t.UTC().Format(timeFormat)))
 	sb.WriteByte(' ')
 	sb.WriteString(levelColor(level))
 	sb.WriteByte(' ')
@@ -200,6 +205,23 @@ func levelStr(level slog.Level) string {
 		return "CRT"
 	default:
 		return level.String()
+	}
+}
+
+func fullLevelStr(level slog.Level) string {
+	switch level {
+	case slog.LevelDebug:
+		return "DEBUG"
+	case slog.LevelInfo:
+		return "INFO"
+	case slog.LevelWarn:
+		return "WARN"
+	case slog.LevelError:
+		return "ERROR"
+	case LevelCritical:
+		return "CRITICAL"
+	default:
+		return strings.ToUpper(level.String())
 	}
 }
 

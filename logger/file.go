@@ -38,6 +38,7 @@ type fileSink struct {
 	size int64
 	done chan struct{}
 	wg   sync.WaitGroup
+	info map[string]string
 }
 
 func newFileSink(cfg FileConfig) (*fileSink, error) {
@@ -96,22 +97,25 @@ func (s *fileSink) Handle(level slog.Level, t time.Time, msg string, attrs map[s
 
 func (s *fileSink) formatLine(level slog.Level, t time.Time, msg string, attrs map[string]any) string {
 	if s.cfg.Format == FormatJSON {
-		m := make(map[string]any, len(attrs)+3)
+		m := make(map[string]any, len(attrs)+len(s.info)+3)
+		for k, v := range s.info {
+			m[k] = v
+		}
 		for k, v := range attrs {
 			if k == "logged_at" {
 				continue
 			}
 			m[k] = v
 		}
-		m["time"] = t.Format(time.RFC3339Nano)
-		m["level"] = levelStr(level)
+		m["time"] = t.UTC().Format(time.RFC3339Nano)
+		m["level"] = fullLevelStr(level)
 		m["msg"] = msg
 		b, _ := json.Marshal(m)
 		return string(b)
 	}
 
 	var sb strings.Builder
-	sb.WriteString(t.Format(timeFormat))
+	sb.WriteString(t.UTC().Format(timeFormat))
 	sb.WriteByte(' ')
 	sb.WriteString(levelStr(level))
 	sb.WriteByte(' ')

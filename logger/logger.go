@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -76,6 +77,24 @@ type Config struct {
 	// back to its parent's, so "crawler" also covers the "crawler.noaa" that
 	// [Named] makes under it, unless "crawler.noaa" has an entry of its own.
 	ComponentLevels map[string]slog.Level
+
+	Service string
+	Role    string
+	Env     string
+}
+
+func (cfg Config) processInfo() map[string]string {
+	info := make(map[string]string, 3)
+	for key, value := range map[string]string{
+		"service": cfg.Service,
+		"role":    cfg.Role,
+		"env":     cfg.Env,
+	} {
+		if value != "" {
+			info[key] = value
+		}
+	}
+	return info
 }
 
 // componentKey is the attribute a component is named by. It is the key this
@@ -124,12 +143,14 @@ func New(cfg Config) (*Handler, error) {
 	}
 
 	var sinks []Sink
+	info := cfg.processInfo()
 
 	if cfg.File != nil {
 		fs, err := newFileSink(*cfg.File)
 		if err != nil {
 			return nil, fmt.Errorf("logger: file sink: %w", err)
 		}
+		fs.info = info
 		sinks = append(sinks, fs)
 	}
 
@@ -138,7 +159,11 @@ func New(cfg Config) (*Handler, error) {
 	}
 
 	if cfg.Elasticsearch != nil {
-		sinks = append(sinks, newElasticsearchSink(*cfg.Elasticsearch))
+		es := *cfg.Elasticsearch
+		es.Service = cmp.Or(es.Service, cfg.Service)
+		es.Role = cmp.Or(es.Role, cfg.Role)
+		es.Env = cmp.Or(es.Env, cfg.Env)
+		sinks = append(sinks, newElasticsearchSink(es))
 	}
 
 	console := newConsoleHandler(cfg.Level, cfg.Format, cfg.AddSource, sinks)
@@ -146,6 +171,7 @@ func New(cfg Config) (*Handler, error) {
 		console.out = cfg.Output
 	}
 	console.replace = cfg.ReplaceAttr
+	console.info = info
 	var h slog.Handler = console
 
 	if cfg.Sampling != nil {

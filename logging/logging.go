@@ -368,6 +368,9 @@ func New(cfg Config, opts ...Option) (*logger.Handler, *slog.LevelVar, error) {
 		Output:          output,
 		ComponentLevels: componentLevels,
 		StacktraceLevel: stacktraceLevel,
+		Service:         info.Service,
+		Role:            info.Role,
+		Env:             info.Env,
 	}
 
 	if cfg.File.Enabled {
