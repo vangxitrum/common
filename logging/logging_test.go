@@ -2,6 +2,7 @@ package logging_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
@@ -11,11 +12,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/spf13/pflag"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"gitlab.internal/tuan.quang.tran/aioz-common/config"
 	"gitlab.internal/tuan.quang.tran/aioz-common/deployenv"
 	"gitlab.internal/tuan.quang.tran/aioz-common/logger"
 	"gitlab.internal/tuan.quang.tran/aioz-common/logging"
@@ -497,4 +502,307 @@ func TestInfoDoesNotLeakIntoElasticsearchExtra(t *testing.T) {
 	require.NotContains(t, extra, "env")
 	require.NotContains(t, extra, "service")
 	require.NotContains(t, extra, "role")
+}
+
+func TestValidateRejectsABadLokiURL(t *testing.T) {
+	t.Parallel()
+
+	for name, url := range map[string]string{
+		"empty":                    "",
+		"no scheme":                "loki.internal:3100",
+		"push path":                "http://loki:3100/loki/api/v1/push",
+		"push path trailing slash": "http://loki:3100/loki/api/v1/push/",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := defaults()
+			cfg.Loki.Enabled = true
+			cfg.Loki.URL = url
+			require.ErrorContains(t, cfg.Validate(), "log.loki.url")
+		})
+	}
+}
+
+func TestValidateAcceptsAGoodLokiURL(t *testing.T) {
+	t.Parallel()
+
+	for _, url := range []string{
+		"http://loki:3100",
+		"http://loki:3100/",
+		"https://logs.example.com/loki",
+	} {
+		cfg := defaults()
+		cfg.Loki.Enabled = true
+		cfg.Loki.URL = url
+		require.NoError(t, cfg.Validate(), url)
+	}
+
+	require.NoError(t, defaults().Validate(), "a disabled sink needs no url")
+}
+
+func TestLokiConfigBindsItsDefaults(t *testing.T) {
+	t.Parallel()
+
+	var cfg struct {
+		Log logging.Config
+	}
+	flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	require.NotPanics(t, func() { config.BindFlags(flags, &cfg) })
+
+	loki := cfg.Log.Loki
+	require.Empty(t, loki.StreamLabels)
+	loki.StreamLabels = nil
+	require.Equal(t, logging.LokiConfig{
+		BatchSize:          500,
+		MaxBatchBytes:      1048576,
+		MaxLineBytes:       262144,
+		FlushInterval:      5 * time.Second,
+		Timeout:            10 * time.Second,
+		StructuredMetadata: true,
+	}, loki)
+}
+
+type lokiPush struct {
+	header http.Header
+	raw    string
+	stream map[string]string
+	fields map[string]any
+	line   string
+	tuple  []json.RawMessage
+}
+
+type lokiServer struct {
+	*httptest.Server
+
+	mu     sync.Mutex
+	pushes []lokiPush
+}
+
+func newLokiServer(t *testing.T) *lokiServer {
+	t.Helper()
+
+	server := &lokiServer{}
+	server.Server = httptest.NewServer(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "/loki/api/v1/push", r.URL.Path)
+			push, err := decodeLokiPush(r)
+			assert.NoError(t, err)
+
+			server.mu.Lock()
+			defer server.mu.Unlock()
+			server.pushes = append(server.pushes, push)
+			w.WriteHeader(http.StatusNoContent)
+		}),
+	)
+	t.Cleanup(server.Close)
+	return server
+}
+
+func (s *lokiServer) snapshot() []lokiPush {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]lokiPush(nil), s.pushes...)
+}
+
+func decodeLokiPush(r *http.Request) (lokiPush, error) {
+	push := lokiPush{header: r.Header.Clone()}
+	body := io.Reader(r.Body)
+	if r.Header.Get("Content-Encoding") == "gzip" {
+		unzipped, err := gzip.NewReader(r.Body)
+		if err != nil {
+			return push, err
+		}
+		body = unzipped
+	}
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		return push, err
+	}
+	push.raw = string(raw)
+
+	var payload struct {
+		Streams []struct {
+			Stream map[string]string   `json:"stream"`
+			Values [][]json.RawMessage `json:"values"`
+		} `json:"streams"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return push, err
+	}
+	if len(payload.Streams) != 1 || len(payload.Streams[0].Values) != 1 ||
+		len(payload.Streams[0].Values[0]) < 2 {
+		return push, logging.Error.Errorf("want one record in the push: %s", raw)
+	}
+	push.stream = payload.Streams[0].Stream
+	push.tuple = payload.Streams[0].Values[0]
+	if err := json.Unmarshal(push.tuple[1], &push.line); err != nil {
+		return push, err
+	}
+	return push, json.Unmarshal([]byte(push.line), &push.fields)
+}
+
+func shipOneLoki(
+	t *testing.T,
+	configure func(*logging.LokiConfig),
+	info deployenv.Info,
+	emit func(*slog.Logger),
+) lokiPush {
+	t.Helper()
+
+	server := newLokiServer(t)
+	cfg := defaults()
+	cfg.Loki = logging.LokiConfig{
+		Enabled:            true,
+		URL:                server.URL,
+		BatchSize:          100,
+		FlushInterval:      time.Hour,
+		Timeout:            5 * time.Second,
+		StructuredMetadata: true,
+	}
+	if configure != nil {
+		configure(&cfg.Loki)
+	}
+	require.NoError(t, cfg.Validate())
+
+	handler, _, err := logging.New(
+		cfg,
+		logging.WithOutput(io.Discard),
+		logging.WithInfo(info),
+	)
+	require.NoError(t, err)
+	emit(slog.New(handler))
+	require.NoError(t, shutdown(handler))
+
+	pushes := server.snapshot()
+	require.Len(t, pushes, 1)
+	return pushes[0]
+}
+
+func TestNewShipsToLokiWithTheInfo(t *testing.T) {
+	t.Parallel()
+
+	push := shipOneLoki(
+		t,
+		nil,
+		deployenv.Info{Service: "svc", Role: "api", Env: "production"},
+		func(log *slog.Logger) {
+			logger.Named(log, "worker").Info(
+				"signed in",
+				"password", "hunter2",
+				"trace_id", "abc123",
+			)
+		},
+	)
+
+	host, err := os.Hostname()
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{
+		"app":       "svc",
+		"role":      "api",
+		"env":       "production",
+		"host":      host,
+		"level":     "info",
+		"component": "worker",
+	}, push.stream)
+	require.Equal(t, "gzip", push.header.Get("Content-Encoding"))
+	require.Equal(t, "signed in", push.fields["msg"])
+	require.Equal(t, logging.Redacted, push.fields["password"])
+	require.NotContains(t, push.raw, "hunter2")
+
+	require.Len(t, push.tuple, 3)
+	var metadata map[string]string
+	require.NoError(t, json.Unmarshal(push.tuple[2], &metadata))
+	require.Equal(t, "abc123", metadata["trace_id"])
+}
+
+func TestNewWithoutInfoLabelsLokiWithTheHost(t *testing.T) {
+	t.Parallel()
+
+	push := shipOneLoki(t, nil, deployenv.Info{}, func(log *slog.Logger) {
+		log.Info("hello")
+	})
+
+	host, err := os.Hostname()
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{
+		"app":   host,
+		"host":  host,
+		"level": "info",
+	}, push.stream)
+}
+
+func TestNewPassesTheLokiSettingsOn(t *testing.T) {
+	t.Parallel()
+
+	push := shipOneLoki(t, func(cfg *logging.LokiConfig) {
+		cfg.BearerToken = "tok"
+		cfg.TenantID = "team-a"
+		cfg.StructuredMetadata = false
+		cfg.DisableGzip = true
+		cfg.StreamLabels = []string{"feed"}
+		cfg.MaxLineBytes = 512
+	}, deployenv.Info{Service: "svc"}, func(log *slog.Logger) {
+		log.Info(
+			"fetched",
+			"feed", "noaa",
+			"component", "crawler",
+			"trace_id", "abc123",
+			"payload", strings.Repeat("x", 5_000),
+		)
+	})
+
+	require.Equal(t, "Bearer tok", push.header.Get("Authorization"))
+	require.Equal(t, "team-a", push.header.Get("X-Scope-OrgID"))
+	require.Empty(t, push.header.Get("Content-Encoding"))
+	require.Len(t, push.tuple, 2)
+	require.Equal(t, "noaa", push.stream["feed"])
+	require.NotContains(t, push.stream, "component")
+	require.LessOrEqual(t, len(push.line), 512)
+}
+
+func TestNewPassesTheLokiBasicAuthOn(t *testing.T) {
+	t.Parallel()
+
+	push := shipOneLoki(t, func(cfg *logging.LokiConfig) {
+		cfg.Username = "u"
+		cfg.Password = "p"
+	}, deployenv.Info{}, func(log *slog.Logger) { log.Info("hello") })
+
+	require.Equal(t, "Basic dTpw", push.header.Get("Authorization"))
+}
+
+func TestNewPassesTheLokiFlushTriggersOn(t *testing.T) {
+	t.Parallel()
+
+	for name, configure := range map[string]func(*logging.LokiConfig){
+		"batch size":      func(cfg *logging.LokiConfig) { cfg.BatchSize = 1 },
+		"max batch bytes": func(cfg *logging.LokiConfig) { cfg.MaxBatchBytes = 1 },
+		"flush interval": func(cfg *logging.LokiConfig) {
+			cfg.FlushInterval = 20 * time.Millisecond
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := newLokiServer(t)
+			cfg := defaults()
+			cfg.Loki = logging.LokiConfig{
+				Enabled:       true,
+				URL:           server.URL,
+				BatchSize:     100,
+				FlushInterval: time.Hour,
+				Timeout:       5 * time.Second,
+			}
+			configure(&cfg.Loki)
+			handler, _, err := logging.New(cfg, logging.WithOutput(io.Discard))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, shutdown(handler)) })
+
+			slog.New(handler).Info("hello")
+			require.Eventually(t, func() bool {
+				return len(server.snapshot()) == 1
+			}, 3*time.Second, 5*time.Millisecond, "pushed before shutdown")
+		})
+	}
 }
