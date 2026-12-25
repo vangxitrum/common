@@ -8,6 +8,7 @@ package logging
 import (
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -272,6 +273,11 @@ func (c Config) Validate() error {
 			)
 		}
 	}
+	if c.Loki.Enabled {
+		if err := c.Loki.validate(); err != nil {
+			return err
+		}
+	}
 	if c.File.Enabled {
 		if c.File.Path == "" {
 			return Error.Errorf(
@@ -443,6 +449,29 @@ func New(cfg Config, opts ...Option) (*logger.Handler, *slog.LevelVar, error) {
 		}
 	}
 
+	if cfg.Loki.Enabled {
+		structuredMetadata := cfg.Loki.StructuredMetadata
+		lc.Loki = &logger.LokiConfig{
+			URL:                cfg.Loki.URL,
+			BearerToken:        cfg.Loki.BearerToken,
+			Username:           cfg.Loki.Username,
+			Password:           cfg.Loki.Password,
+			TenantID:           cfg.Loki.TenantID,
+			BatchSize:          cfg.Loki.BatchSize,
+			MaxBatchBytes:      cfg.Loki.MaxBatchBytes,
+			MaxLineBytes:       cfg.Loki.MaxLineBytes,
+			FlushInterval:      cfg.Loki.FlushInterval,
+			Timeout:            cfg.Loki.Timeout,
+			StreamLabels:       cfg.Loki.StreamLabels,
+			StructuredMetadata: &structuredMetadata,
+			DisableGzip:        cfg.Loki.DisableGzip,
+			Service:            service,
+			Role:               info.Role,
+			Env:                info.Env,
+			Host:               hostname,
+		}
+	}
+
 	if cfg.Sampling.Enabled {
 		lc.Sampling = &logger.SamplingConfig{
 			Tick:       cfg.Sampling.Tick,
@@ -456,4 +485,25 @@ func New(cfg Config, opts ...Option) (*logger.Handler, *slog.LevelVar, error) {
 		return nil, nil, Error.Wrap(err)
 	}
 	return handler, levelVar, nil
+}
+
+func (c LokiConfig) validate() error {
+	if c.URL == "" {
+		return Error.Errorf(
+			"log.loki.url is required when log.loki.enabled is true",
+		)
+	}
+	base, err := url.Parse(c.URL)
+	if err != nil || base.Hostname() == "" ||
+		(base.Scheme != "http" && base.Scheme != "https") {
+		return Error.Errorf(
+			"log.loki.url must start with http:// or https:// and name a host",
+		)
+	}
+	if strings.HasSuffix(strings.TrimRight(base.Path, "/"), "/loki/api/v1/push") {
+		return Error.Errorf(
+			"log.loki.url is the base URL; the sink appends /loki/api/v1/push itself",
+		)
+	}
+	return nil
 }

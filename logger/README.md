@@ -1,6 +1,6 @@
 # aioz-logger
 
-A `slog.Handler` for Go that adds async dispatch, buffered file output, Graylog (GELF) and Elasticsearch shipping, and per-level sampling on top of the standard `log/slog` pipeline. No custom logger type — create the handler, pass it to `slog.New` or `slog.SetDefault`, and use the standard `slog` API everywhere.
+A `slog.Handler` for Go that adds async dispatch, buffered file output, Graylog (GELF), Elasticsearch and Loki shipping, and per-level sampling on top of the standard `log/slog` pipeline. No custom logger type — create the handler, pass it to `slog.New` or `slog.SetDefault`, and use the standard `slog` API everywhere.
 
 ## Features
 
@@ -11,6 +11,7 @@ A `slog.Handler` for Go that adds async dispatch, buffered file output, Graylog 
 - **Graceful shutdown** — drains the async queue, flushes buffers, then closes files
 - **Graylog (GELF)** — ships structured logs to a Graylog GELF HTTP input
 - **Elasticsearch** — batches structured logs into a data stream through the bulk API
+- **Loki** — batches structured logs to Grafana Loki's push API, gzipped, with bounded stream labels
 - **Context-aware fields** — attach attributes to a `context.Context`; they appear on every log call using that context
 
 ## Requirements
@@ -102,6 +103,17 @@ logger.Config{
 
     // Optional: ship logs to Elasticsearch.
     Elasticsearch: &logger.ElasticsearchConfig{...},
+
+    // Optional: ship logs to Grafana Loki.
+    Loki: &logger.LokiConfig{...},
+
+    // Optional: what this process is. Stamped as "service", "role" and "env"
+    // on JSON console and file records, and used by the Elasticsearch and
+    // Loki sinks where their own fields are blank.
+    // logging.New fills these from logging.WithInfo.
+    Service: "backend",
+    Role:    "api",
+    Env:     "production",
 }
 ```
 
@@ -118,7 +130,7 @@ Keep the `*Handler` reference for lifecycle management; use `*slog.Logger` (from
 
 ## Async dispatch
 
-All log calls return immediately. Records are processed by a single background goroutine that calls sinks (file, Graylog, Elasticsearch) sequentially. When the channel is full, new records are dropped rather than blocking the caller.
+All log calls return immediately. Records are processed by a single background goroutine that calls sinks (file, Graylog, Elasticsearch, Loki) sequentially. When the channel is full, new records are dropped rather than blocking the caller.
 
 ```go
 slog.Info("this returns immediately regardless of sink speed")
@@ -333,6 +345,79 @@ Sending the bearer token rather than a password is the point of the
 and swaps in the real credentials, so no Elasticsearch password is deployed
 alongside the service.
 
+## Loki
+
+```go
+logger.Config{
+    Loki: &logger.LokiConfig{
+        URL:         "https://logs.example.com", // base URL; /loki/api/v1/push is appended
+        BearerToken: "...",        // or Username/Password
+        TenantID:    "",           // X-Scope-OrgID, for a multi-tenant Loki
+        Service:     "backend",    // app label
+        Role:        "api",        // role label
+        Env:         "production", // env label
+        Host:        "vps-1",      // host label
+
+        // Attributes promoted to stream labels. Low-cardinality only.
+        StreamLabels: []string{"component"},
+    },
+}
+```
+
+A record is split in three:
+
+| part | holds |
+| --- | --- |
+| stream labels | `app`, `role`, `env`, `host`, `level` (lowercase) and the `StreamLabels` attributes; a blank one is left out |
+| structured metadata | `trace_id`, `source`, `error`; `http_method`, `http_status` and `url_path` of a `group=api` record; `db_operation` of a `group=db` record |
+| log line | JSON: `time`, `level`, `msg` and every attribute, including `callstack` and the metadata fields |
+
+```logql
+{app="backend", env="production", level="error"} | trace_id="abc123" | json
+```
+
+### Stream labels must stay few
+
+Loki keeps one stream per distinct combination of label values, and many small
+streams make it slow and memory-hungry. `StreamLabels` is for an attribute with
+a small, fixed set of values. **Never promote an id**: a `user_id`, `trace_id`
+or URL creates a stream per value. Those are searched through structured
+metadata, or with `| json` on the line.
+
+`StreamLabels` empty takes `logger.DefaultLokiStreamLabels`, which is
+`component`, the [named logger](#named-loggers). A list replaces the default,
+so name `component` again to keep it. An entry cannot override a non-blank
+`app`, `role`, `env`, `host` or `level`. A name must be a valid Loki label -
+letters, digits and `_`, not starting with a digit - and the sink does not
+check it, so an attribute inside a group (`outer.inner`) cannot be promoted.
+
+### Structured metadata
+
+It needs Loki 3.x with a TSDB v13 schema. Set `StructuredMetadata` to a
+pointer to `false` for an older server; the same fields are still in the line.
+Nil means on. A metadata value is cut at 8 KiB and a promoted label value at
+1 KiB.
+
+### Batches and size guards
+
+| field | default | effect |
+| --- | --- | --- |
+| `BatchSize` | 500 | push after this many records |
+| `MaxBatchBytes` | 1 MiB | push before a record would take the batch over this many bytes of lines and metadata, before compression |
+| `MaxLineBytes` | 256 KiB | truncate a longer line |
+| `FlushInterval` | 5s | push a partial batch anyway |
+| `Timeout` | 10s | HTTP request timeout |
+
+A truncated line is still valid JSON and carries `"truncated":true`. The
+smallest attributes are kept first; long strings are cut and end in
+`...[truncated]`, and a list or object that does not fit is dropped.
+`MaxLineBytes` is at least 256 and never more than `MaxBatchBytes`.
+
+Bodies are gzipped unless `DisableGzip` is set. `Close` pushes what is left.
+A failed push is dropped, not retried, for the same reason as Elasticsearch's,
+and the handler does not report it: check that logs arrive after changing the
+URL or the credentials.
+
 ## Named loggers
 
 A logger's name is its `component` attribute.
@@ -545,7 +630,15 @@ level.Set(slog.LevelWarn)
 | `FormatText` | Colorized `[timestamp] LEVEL msg key=value …` | Same, no ANSI codes |
 | `FormatJSON` | `{"time":"…","level":"…","msg":"…","key":"value"}` | Same |
 
-Both formats use the same key names, so switching between them does not require changes to log consumers.
+Timestamps are UTC in every format, whatever the host's `TZ`.
+
+| | `FormatText` | `FormatJSON` |
+|--|--------------|--------------|
+| time | `[2006-01-02 15:04:05.000]` | RFC 3339 with nanoseconds, ending in `Z` |
+| level | `DBG` `INF` `WRN` `ERR` `CRT` | `DEBUG` `INFO` `WARN` `ERROR` `CRITICAL` |
+| `Config.Service`, `Role`, `Env` | not written | `service`, `role`, `env` when set; an attribute of the same name wins |
+
+Attributes use the same key names in both formats.
 
 ## Integrations
 

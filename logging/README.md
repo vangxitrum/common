@@ -43,6 +43,12 @@ this package chooses.
 | `log.async-buffer-size` | `4096` | records buffered before dropping starts |
 | `log.redact` | (none) | attribute keys logged as `[redacted]`, beyond the built-in list |
 
+Every console and file timestamp is UTC, whatever the host's `TZ`. The `json`
+format writes `time` as RFC 3339 with nanoseconds, ending in `Z`, and `level`
+as the full word: `DEBUG`, `INFO`, `WARN`, `ERROR` or `CRITICAL`. The `text`
+format keeps the three-letter codes. See
+[Output formats](../logger/README.md#output-formats).
+
 Each optional sink is gated by its own `Enabled` flag rather than by a nil
 pointer, because `config` cannot bind pointer fields.
 
@@ -59,16 +65,50 @@ path), `data-stream`, `bearer-token` / `api-key` / `username` + `password`,
 `batch-size`, `flush-interval`, `timeout`, `index-fields`. `host.name` is
 always the hostname.
 
+**Loki sink** (`log.loki.*`): pushes batches to Grafana Loki. See
+[the sink](../logger/README.md#loki) for what a record becomes.
+
+| key | default | meaning |
+| --- | --- | --- |
+| `log.loki.enabled` | `false` | ship logs to Loki |
+| `log.loki.url` | (none) | base URL, required when enabled; the sink appends `/loki/api/v1/push` |
+| `log.loki.bearer-token` | (none) | bearer token; wins over basic auth |
+| `log.loki.username` / `log.loki.password` | (none) | basic auth |
+| `log.loki.tenant-id` | (none) | sent as `X-Scope-OrgID`; blank sends no header |
+| `log.loki.batch-size` | `500` | records buffered before a push |
+| `log.loki.max-batch-bytes` | `1048576` | bytes buffered before a push |
+| `log.loki.max-line-bytes` | `262144` | longest log line; a longer one is truncated |
+| `log.loki.flush-interval` | `5s` | how often a partial batch is pushed anyway |
+| `log.loki.timeout` | `10s` | HTTP request timeout |
+| `log.loki.stream-labels` | (none) | attributes promoted to stream labels; blank promotes `component` |
+| `log.loki.structured-metadata` | `true` | attach structured metadata; needs Loki 3.x |
+| `log.loki.disable-gzip` | `false` | send push bodies uncompressed |
+
+`url` and `bearer-token` are read from the configuration but are not
+command-line flags. `Validate` rejects a `url` that is blank, has no `http://`
+or `https://` scheme, names no host, or already ends in `/loki/api/v1/push`.
+
+Keep `stream-labels` to attributes with a small, fixed set of values. Every
+distinct combination of label values is a separate stream in Loki, so an id
+there degrades the whole server.
+
+A `LokiConfig` built in Go rather than bound by `config` has
+`StructuredMetadata` false unless it is set.
+
 **What a document says the process is** comes from the process's
 `deployenv.Info` (`debug.info.*`, see [`stats`](../stats/README.md)), passed
 with `logging.WithInfo`. It is the record the debug server labels `/metrics`
 with, so logs and metrics of one process cannot disagree:
 
-| document field | from | without `WithInfo` |
-| --- | --- | --- |
-| `service.name` | `info.service` | the hostname |
-| `service.role` | `info.role` | no field |
-| `service.environment` | `info.env` ([`deployenv`](../deployenv/README.md)) | no field |
+| Elasticsearch field | Loki label | JSON console and file | from | without `WithInfo` |
+| --- | --- | --- | --- | --- |
+| `service.name` | `app` | `service` | `info.service` | the hostname; no field in JSON |
+| `service.role` | `role` | `role` | `info.role` | no field |
+| `service.environment` | `env` | `env` | `info.env` ([`deployenv`](../deployenv/README.md)) | no field |
+
+The Loki labels have the names and values of the `/metrics` labels, so one
+selector finds a process in both. In JSON console and file output a record's
+own `service`, `role` or `env` attribute wins. The text format is not stamped.
 
 The env must be `staging`, `production` or blank: staging and production of
 one service share a data stream, and this is the field that tells them apart.
@@ -86,7 +126,7 @@ Nth record passes).
 ## Redaction
 
 `New` and `Bootstrap` log the value of a sensitive attribute as `[redacted]`,
-in every output - stdout, file and Graylog - and whether the attribute came
+in every output - stdout, file, Graylog, Elasticsearch and Loki - and whether the attribute came
 from `With`, from the context or from the record:
 
 ```go
