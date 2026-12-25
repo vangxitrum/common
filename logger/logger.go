@@ -67,6 +67,8 @@ type Config struct {
 	// through the bulk API.
 	Elasticsearch *ElasticsearchConfig
 
+	Loki *LokiConfig
+
 	// ComponentLevels holds a minimum level per component: a record whose
 	// "component" attribute names one of these is written only at or above
 	// that level, whatever the process level is. It is how one noisy part of a
@@ -164,6 +166,14 @@ func New(cfg Config) (*Handler, error) {
 		es.Role = cmp.Or(es.Role, cfg.Role)
 		es.Env = cmp.Or(es.Env, cfg.Env)
 		sinks = append(sinks, newElasticsearchSink(es))
+	}
+
+	if cfg.Loki != nil {
+		loki := *cfg.Loki
+		loki.Service = cmp.Or(loki.Service, cfg.Service)
+		loki.Role = cmp.Or(loki.Role, cfg.Role)
+		loki.Env = cmp.Or(loki.Env, cfg.Env)
+		sinks = append(sinks, newLokiSink(loki))
 	}
 
 	console := newConsoleHandler(cfg.Level, cfg.Format, cfg.AddSource, sinks)
