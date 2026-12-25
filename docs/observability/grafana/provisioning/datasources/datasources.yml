@@ -1,0 +1,27 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+
+  - name: Loki
+    type: loki
+    uid: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      maxLines: 1000
+      derivedFields:
+        - name: MetricsForService
+          datasourceUid: prometheus
+          matcherType: label
+          matcherRegex: app
+          url: ""
+          urlDisplayLabel: View service metrics
+          query: 'up{app="${__value.raw}"}'

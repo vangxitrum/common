@@ -1,0 +1,33 @@
+{
+	auto_https off
+	admin off
+}
+
+:8080 {
+	log {
+		output stdout
+		format json
+	}
+
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	@loki_push {
+		method POST
+		path /loki/api/v1/push
+		header Authorization "Bearer {$LOKI_INGEST_TOKEN}"
+	}
+
+	handle @loki_push {
+		reverse_proxy loki:3100
+	}
+
+	handle /loki/api/v1/push {
+		respond "Unauthorized" 401
+	}
+
+	handle {
+		respond "Not Found" 404
+	}
+}

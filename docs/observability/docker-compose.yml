@@ -1,0 +1,188 @@
+name: common-observability
+
+x-hardened: &hardened
+  user: "${PUID:-65532}:${PGID:-65532}"
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  ulimits:
+    nofile:
+      soft: 65536
+      hard: 65536
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  loki:
+    <<: *hardened
+    image: grafana/loki:3.7.11
+    command:
+      - -config.file=/etc/loki/loki-config.yml
+      - -target=all
+    volumes:
+      - ./loki:/etc/loki:ro
+      - ${DATA_DIR:-./data}/loki:/loki
+    ports:
+      - "127.0.0.1:${LOKI_PORT:-3100}:3100"
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+          cpus: "1.5"
+          pids: 512
+    networks:
+      - observability
+
+  prometheus:
+    <<: *hardened
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROM_RETENTION:-30d}
+      - --storage.tsdb.retention.size=${PROM_RETENTION_SIZE:-20GB}
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - ${DATA_DIR:-./data}/prometheus:/prometheus
+    ports:
+      - "127.0.0.1:${PROM_PORT:-9090}:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+          pids: 512
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    networks:
+      - observability
+
+  caddy:
+    <<: *hardened
+    image: caddy:2.11.9@sha256:4e2425f6009577e7c651010f16679c28f7d12df3e7b1914f941a7a3370746b3c
+    cap_add:
+      - NET_BIND_SERVICE
+    command:
+      - /bin/sh
+      - -ec
+      - >
+        LOKI_INGEST_TOKEN="$$(tr -d '\r\n' < /run/secrets/loki_ingest_token)";
+        [ -n "$$LOKI_INGEST_TOKEN" ] || { echo "loki_ingest_token secret is empty" >&2; exit 1; };
+        export LOKI_INGEST_TOKEN;
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    environment:
+      XDG_DATA_HOME: /tmp/caddy-data
+      XDG_CONFIG_HOME: /tmp/caddy-config
+    depends_on:
+      loki:
+        condition: service_started
+    volumes:
+      - ./caddy:/etc/caddy:ro
+    secrets:
+      - loki_ingest_token
+    ports:
+      - "127.0.0.1:${LOKI_INGEST_PORT:-8080}:8080"
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+          pids: 128
+    healthcheck:
+      test:
+        ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz | grep -q ok"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    networks:
+      - observability
+
+  grafana:
+    <<: *hardened
+    image: grafana/grafana:12.4.15@sha256:2894082f6cf7081aefdc1389265c04000812309208c190d75e8c65f7a30e4b7e
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /run:size=16m
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      loki:
+        condition: service_started
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_AUTO_ASSIGN_ORG_ROLE: None
+      GF_DATABASE_WAL: "true"
+      GF_PATHS_LOGS: /tmp/grafana-logs
+      GF_SERVER_ROOT_URL: ${GRAFANA_PUBLIC_URL:-http://127.0.0.1:3000}
+      GF_RENDERING_SERVER_URL: ${GF_RENDERING_SERVER_URL:-}
+      GF_RENDERING_CALLBACK_URL: ${GF_RENDERING_CALLBACK_URL:-}
+    volumes:
+      - ${DATA_DIR:-./data}/grafana:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    secrets:
+      - grafana_admin_password
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+          pids: 256
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'wget -qO- http://127.0.0.1:3000/api/health | grep -q ''"database": *"ok"''',
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    networks:
+      - observability
+
+  grafana-image-renderer:
+    <<: *hardened
+    profiles:
+      - charts
+    image: grafana/grafana-image-renderer:v5.9.0
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    environment:
+      ENABLE_METRICS: "true"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+          pids: 256
+    networks:
+      - observability
+
+networks:
+  observability:
+    name: common-observability
+
+secrets:
+  loki_ingest_token:
+    file: ./secrets/loki_ingest_token
+  grafana_admin_password:
+    file: ./secrets/grafana_admin_password
