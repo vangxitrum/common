@@ -35,6 +35,7 @@ type Config struct {
 	File          FileConfig
 	Graylog       GraylogConfig
 	Elasticsearch ElasticsearchConfig
+	Loki          LokiConfig
 	Sampling      SamplingConfig
 }
 
@@ -75,6 +76,23 @@ type ElasticsearchConfig struct {
 	// service.name, service.role and service.environment are not set here:
 	// they come from the process's deployenv.Info (debug.info), passed with
 	// WithInfo, so its logs and its metrics carry the same values.
+}
+
+type LokiConfig struct {
+	Enabled            bool          `help:"ship logs to Loki"                                                                        default:"false"`
+	URL                string        `help:"Loki base URL; the sink appends /loki/api/v1/push"                                        default:""        noflag:"true"`
+	BearerToken        string        `help:"bearer token, for a proxy that checks it in front of Loki"                                default:""        noflag:"true" user:"true"`
+	Username           string        `help:"basic auth username"                                                                      default:""        user:"true"`
+	Password           string        `help:"basic auth password"                                                                      default:""        user:"true"`
+	TenantID           string        `help:"tenant sent as X-Scope-OrgID; blank sends no header"                                      default:""`
+	BatchSize          int           `help:"records buffered before a push"                                                           default:"500"`
+	MaxBatchBytes      int           `help:"bytes buffered before a push"                                                             default:"1048576"`
+	MaxLineBytes       int           `help:"longest log line in bytes; a longer one is truncated"                                     default:"262144"`
+	FlushInterval      time.Duration `help:"how often a partial batch is pushed anyway"                                               default:"5s"`
+	Timeout            time.Duration `help:"HTTP request timeout"                                                                     default:"10s"`
+	StreamLabels       []string      `help:"attributes promoted to stream labels, low-cardinality only; blank promotes component"     default:""`
+	StructuredMetadata bool          `help:"attach trace_id, source, error and request fields as structured metadata; needs Loki 3.x" default:"true"`
+	DisableGzip        bool          `help:"send push bodies uncompressed"                                                            default:"false"`
 }
 
 // SamplingConfig configures per-level count sampling.
